@@ -35,7 +35,8 @@ Start flat; normalize additively once real usage justifies it.
 - `status` enum: `ordered`, `in_transit`, `arrived_port`, `delivered` — richer than the SRS's literal binary field, because "arrived but not picked up" is operationally distinct from "in transit." Flagged as a deliberate deviation, not an assumption — confirm with user it fits how they think about shipment state.
 - `client_purchased` boolean
 - `customer_po_number` text, nullable
-- `port_or_warehouse` enum(`client_pickup`, `warehouse`)
+- `fulfillment_type` enum: `client_pickup`, `warehouse_storage` — **revised from the original `port_or_warehouse` enum** after the user confirmed the client operates **three separate warehouses**, so a two-value enum can't say *which* one. Free text v1 (like `mill`/`destination`), with a `GET /api/meta/warehouses` distinct-values endpoint for a typeahead.
+- `warehouse_name` text, nullable — set when `fulfillment_type = warehouse_storage`; null when the client picks up directly
 - `notes` text
 - `total_containers` int, `total_gross_weight_kg` numeric, `total_cbm` numeric — nullable aggregates, captures real BoL summary data without committing to a child table yet
 - `created_at`, `updated_at`
@@ -82,7 +83,7 @@ PDFs are never stored as DB blobs — `attachments` only holds the S3 key + meta
 - `POST /api/shipments/{id}/attachments` (multipart, proxied)
 - `GET /api/shipments/{id}/attachments/{attachment_id}/download-url` (presigned)
 - `DELETE /api/shipments/{id}/attachments/{attachment_id}`
-- `GET /api/meta/mills`, `GET /api/meta/destinations`
+- `GET /api/meta/mills`, `GET /api/meta/destinations`, `GET /api/meta/warehouses`
 - `POST /api/auth/login`, `POST /api/auth/logout`
 - `GET /healthz`
 
@@ -154,14 +155,16 @@ Why this over the alternatives considered:
 
 ---
 
-## Open Questions for the User (before implementation starts)
+## Decisions (resolved 2026-09-10)
 
-1. **Scale:** roughly how many shipments/year and how many concurrent users? (Affects whether Option A/EB is clearly sufficient — very likely yes at hundreds-to-low-thousands shipments/year.)
-2. **OCR/auto-extraction:** near-term want, or "someday"? Materially changes v1 scope if near-term.
-3. **Container-level detail:** does the business need per-container seal/weight tracking day-to-day, or is shipment-level aggregate weight/CBM enough? Determines whether `containers` is Phase 1 or Phase 2.
-4. **Hosting choice:** confirm Elastic Beanstalk (portable, slightly more setup) vs. Lightsail (simpler console, verify `pg_trgm` support and current pricing tier first) as the actual v1 target.
-5. **Domain/DNS:** existing company domain to use, or does one need registering?
-6. **Status model:** confirm the 4-state enum (`ordered`/`in_transit`/`arrived_port`/`delivered`) matches how the business actually thinks about shipment state, versus the SRS's literal binary field.
+1. **Scale:** client runs **three warehouses**, shipment volume is meaningful ("a lot" — treat as low-thousands/year until a real number surfaces), but **concurrent users ≈ 2**. Confirms Elastic Beanstalk single-instance is comfortably sufficient — the constraint here is total data volume over time, not concurrency, and Postgres/S3 handle that fine at this scale.
+2. **OCR/auto-extraction:** user wants documents **uploaded and retrieved quickly** — interpreted as the core attach/download PDF flow needing to be fast and reliable, not automated field-extraction from the PDF. **Automated OCR stays Phase 3.** If this interpretation is wrong and near-term OCR is actually wanted, that changes v1 scope materially — flag it if so.
+3. **Container-level detail:** unresolved ("idk") — stays deferred to Phase 2 per the original default (aggregate fields only in v1).
+4. **Hosting choice:** not specified — proceeding with **Elastic Beanstalk** (single-instance, Docker platform), the plan's primary recommendation.
+5. **Domain/DNS:** a **new domain needs to be registered** — not blocking for local development; needed before the AWS deploy step.
+6. **Status model:** unresolved ("idk") — stays as the original 4-state enum (`ordered`/`in_transit`/`arrived_port`/`delivered`) per the original default judgment call.
+
+**Data model impact:** the three-warehouse detail changed the schema — see the revised `fulfillment_type`/`warehouse_name` fields in §1 above (was a single `port_or_warehouse` enum).
 
 ---
 
