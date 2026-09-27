@@ -1,0 +1,17 @@
+name: database
+
+on:
+  pull_request:
+    paths: ["database/**"]
+  push:
+    branches: [main]
+    paths: ["database/**"]
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migration round trip (up, down all, up, seed)
+        working-directory: database
+        run: make check

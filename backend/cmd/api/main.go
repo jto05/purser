@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transitlog/backend/internal/config"
-	"transitlog/backend/internal/db"
 	"transitlog/backend/internal/httpapi"
 	"transitlog/backend/internal/storage"
 )
@@ -19,10 +18,6 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
-	}
-
-	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		log.Fatalf("migrate: %v", err)
 	}
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)

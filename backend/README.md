@@ -8,16 +8,15 @@ Go API for the TransitLog shipments tracker. See [`../docs/ARCHITECTURE.md`](../
 |---|---|
 | Router | [chi](https://github.com/go-chi/chi) v5 |
 | Database | Postgres, accessed via [pgx](https://github.com/jackc/pgx) v5 (no ORM) |
-| Migrations | [golang-migrate](https://github.com/golang-migrate/migrate), embedded via `go:embed`, applied automatically on startup |
+| Schema & migrations | Owned separately in [`../database/`](../database/README.md) — the API does **not** run migrations |
 | Object storage | AWS S3 via `aws-sdk-go-v2` (PDFs — never stored in Postgres) |
 | Auth | Not yet implemented — schema exists, handlers don't (see [Known gaps](#known-gaps-vs-architecturemd)) |
 
 ## Project layout
 
 ```
-cmd/api/main.go              entrypoint: loads config, runs migrations, wires dependencies, starts the HTTP server
+cmd/api/main.go              entrypoint: loads config, wires dependencies, starts the HTTP server
 internal/config               env var loading (internal/config/config.go)
-internal/db                   migration runner (migrate.go) + embedded SQL migrations
 internal/domain                Shipment/Attachment structs, Status/FulfillmentType enums, the custom Date type
 internal/httpapi               chi router + all HTTP handlers
 internal/storage               S3 client wrapper (upload, delete, presigned download URLs)
@@ -29,9 +28,9 @@ Requires Go 1.26+, Docker (for local Postgres), and — only if you touch attach
 
 ```bash
 cp .env.example .env          # edit if your local Postgres/S3 differ from the defaults
-make db-up                    # starts Postgres in Docker (see docker-compose.yml)
+make db-up                    # delegates to ../database: start Postgres, apply migrations, load seed data
 set -a && source .env && set +a
-make run                      # go run ./cmd/api — applies migrations automatically, then listens on :8080
+make run                      # go run ./cmd/api — listens on :8080 (expects the schema to already exist)
 ```
 
 Other Makefile targets: `make build` (binary to `bin/api`), `make test`, `make db-down`.
@@ -54,7 +53,7 @@ All config is env vars, loaded in `internal/config/config.go` — nothing is har
 
 ## Data model
 
-Applied by `internal/db/migrations/0001_init.up.sql` on every startup (no-op if already current):
+Defined by [`../database/migrations/`](../database/migrations/) — see [`../database/README.md`](../database/README.md) for the ownership boundary and rules for schema changes. The API depends on these tables directly, so schema changes there can break queries here:
 
 - **`shipments`** — one row per Bill of Lading. See `internal/domain/shipment.go` for the full field list; notable choices:
   - `status`: `ordered` / `in_transit` / `arrived_port` / `delivered` (richer than the SRS's binary flag — see ARCHITECTURE.md §1)

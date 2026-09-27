@@ -9,8 +9,9 @@ build:
 test:
 	go test ./...
 
+# The database is owned separately — see ../database/README.md.
 db-up:
-	docker compose up -d
+	$(MAKE) -C ../database up migrate-up seed
 
 db-down:
-	docker compose down
+	$(MAKE) -C ../database down

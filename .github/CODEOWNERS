@@ -1,0 +1,9 @@
+# Replace the placeholder handles with real GitHub usernames/teams once the
+# remote exists. Until then this file documents intended ownership.
+/database/   @DATABASE_OWNER
+/backend/    @BACKEND_OWNER
+/frontend/   @FRONTEND_OWNER
+
+# Schema is a public interface to the API: database changes that touch
+# columns the backend reads must also get backend review.
+/database/migrations/   @DATABASE_OWNER @BACKEND_OWNER

@@ -62,7 +62,7 @@ PDFs are never stored as DB blobs — `attachments` only holds the S3 key + meta
 
 - **Router: chi** — thin, `net/http`-compatible, solid middleware chain. Rejected gin/echo as unnecessary "magic" for a 3-table internal CRUD app; stdlib-only `http.ServeMux` (Go 1.22+) is a legitimate zero-dependency alternative if minimizing deps matters more than chi's sub-router/middleware ergonomics.
 - **DB access: pgx v5 + sqlc** for fixed-shape queries (get/insert/update/delete); **hand-rolled `WHERE`/`ORDER BY` construction for the list/filter/sort endpoint**, guarded by a `map[string]string` allowlist of API filter/sort keys → real column names — checked and re-confirmed as the right call after review: a query-builder library (squirrel/goqu) wouldn't reduce injection risk here, since identifiers (not values) are the actual risk surface and both approaches need the same allowlist. Values always go through pgx placeholders. Revisit only if the filter surface grows into complex boolean/join logic (e.g., after `containers` lands).
-- **Migrations:** goose or golang-migrate, versioned SQL in-repo.
+- **Migrations:** golang-migrate, versioned SQL in `/database/migrations`, applied by the `migrate` CLI as an explicit deploy step — **not** embedded in or run by the API binary. This lets the schema be designed and reviewed independently of the Go/React code (see `database/README.md`).
 - **S3:** `aws-sdk-go-v2`, presigned `GetObject` for downloads; uploads proxied through the backend in v1 (small files, low volume — validates PDF-only + size limit server-side before `PutObject`; move to presigned direct-to-S3 uploads only if volume/size grows).
 - **Auth — decided, not left open: server-side opaque session token**, httpOnly/Secure/SameSite cookie, `sessions` row in Postgres, sliding 7-day idle expiration, revoked by row delete. JWT was explicitly rejected: no cross-service verification need exists (single monolith API), so JWT buys nothing and adds a revocation problem (refresh-token dance or a denylist that quietly reintroduces statefulness anyway). **The SRS is silent on auth, but shipping this fully open is not recommended** — mill pricing and customer PO data are business-sensitive; a session login is a few hours of work that closes a real exposure even for an "internal tool."
 
@@ -70,7 +70,6 @@ PDFs are never stored as DB blobs — `attachments` only holds the S3 key + meta
 ```
 /cmd/api/main.go              — entrypoint, dependency wiring
 /internal/config              — env/config loading
-/internal/db/migrations       — versioned SQL
 /internal/db/queries          — sqlc source + generated code
 /internal/http                — router, handlers, middleware (incl. session auth)
 /internal/storage             — S3 client wrapper, presign logic
