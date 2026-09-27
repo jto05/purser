@@ -11,7 +11,7 @@ Example Client (or a similarly structured import/shipping operation) needs a sys
 ## 0. Project Setup (do this first, before any of the above)
 
 - **App name: TransitLog.**
-- Initialize a git repository in `/home/jto/projects/planning` (or a renamed/new directory — confirm working-dir naming with the user if they want the folder itself renamed to `transitlog`).
+- Git repository lives in a directory named `transitlog` (renamed from the original `planning` working folder).
 - Commit conventions for this repo, per explicit user instruction:
   - **Do not sign commits with AI attribution** (no `Co-Authored-By` / session-link trailer) — overrides the default attribution behavior for this repo.
   - Use conventional commit prefixes: `feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`, etc.
