@@ -70,18 +70,233 @@
   transition: background-color 150ms ease;
 }
 
-.shipment-table tbody tr:hover {
+.shipment-table tbody .shipment-row {
+  cursor: pointer;
+}
+
+.shipment-table tbody .shipment-row:focus-visible {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: -2px;
+}
+
+.shipment-table tbody .shipment-row:hover {
   background: var(--shipment-hover);
 }
 
-.shipment-table tbody tr:hover td,
-.shipment-table tbody tr:hover .bol-number {
+.shipment-table tbody .shipment-row:hover td,
+.shipment-table tbody .shipment-row:hover .bol-number {
   color: #fff;
+}
+
+.shipment-table .shipment-notes-row td {
+  padding: 0;
+  white-space: normal;
+}
+
+.shipment-notes-content {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
+  color: var(--shipment-text);
+}
+
+.shipment-notes-content strong {
+  color: var(--shipment-heading);
+  font-size: 12px;
+}
+
+.shipment-notes-content p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .shipment-table .bol-number {
   color: var(--shipment-heading);
   font-weight: 700;
+}
+
+.shipment-actions {
+  text-align: right;
+}
+
+.edit-button,
+.cancel-button,
+.save-button,
+.dialog-close {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--shipment-row);
+  color: var(--shipment-heading);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.edit-button:hover,
+.cancel-button:hover {
+  border-color: var(--shipment-heading);
+}
+
+.shipment-table tbody .shipment-row:hover .edit-button {
+  border-color: #fff;
+  background: transparent;
+  color: #fff;
+}
+
+.edit-overlay {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 55%);
+}
+
+.edit-dialog {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-h);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.edit-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.edit-dialog-header h2 {
+  margin: 4px 0 0;
+  color: var(--shipment-heading);
+  font-size: 22px;
+}
+
+.dialog-close {
+  width: 36px;
+  padding: 0;
+  font-size: 23px;
+  line-height: 1;
+}
+
+.edit-form {
+  padding: 20px 24px 24px;
+}
+
+.edit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.edit-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--shipment-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.edit-fields input:not([type='checkbox']),
+.edit-fields select,
+.edit-fields textarea {
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 14px;
+}
+
+.edit-fields input:focus,
+.edit-fields select:focus,
+.edit-fields textarea:focus {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 1px;
+}
+
+.edit-fields .checkbox-field {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  min-height: 38px;
+  gap: 9px;
+  color: var(--text-h);
+  font-size: 14px;
+}
+
+.checkbox-field input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--shipment-heading);
+}
+
+.edit-fields .notes-field {
+  grid-column: 1 / -1;
+}
+
+.edit-fields textarea {
+  resize: vertical;
+}
+
+.form-error {
+  margin-top: 16px;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.edit-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.save-button {
+  border-color: var(--shipment-heading);
+  background: var(--shipment-heading);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.save-button:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.edit-button:disabled,
+.cancel-button:disabled,
+.save-button:disabled,
+.dialog-close:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
 
 .status {
@@ -126,5 +341,28 @@
 
   .shipments-header h1 {
     font-size: 28px;
+  }
+
+  .edit-overlay {
+    padding: 10px;
+  }
+
+  .edit-dialog {
+    max-height: calc(100vh - 20px);
+  }
+
+  .edit-dialog-header,
+  .edit-form {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .edit-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .edit-fields .notes-field {
+    grid-column: auto;
   }
 }

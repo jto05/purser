@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import './App.css'
 
 type Shipment = {
@@ -6,17 +6,53 @@ type Shipment = {
   bol_number: string
   item_product: string
   mill: string
+  price?: number | null
+  price_currency: string
   destination: string
+  order_date: string | null
+  eta: string | null
+  status: 'ordered' | 'in_transit' | 'arrived_port' | 'delivered'
+  client_purchased: boolean
+  customer_po_number?: string | null
+  fulfillment_type: 'client_pickup' | 'warehouse_storage'
+  warehouse_name?: string | null
+  notes: string
+  total_containers?: number | null
+  total_gross_weight_kg?: number | null
+  total_cbm?: number | null
+  created_at?: string
+  updated_at?: string
+}
+
+type ShipmentForm = {
+  bol_number: string
+  item_product: string
+  mill: string
+  price: string
+  price_currency: string
+  destination: string
+  order_date: string
   eta: string
-  status: string
-  price?: number
-  price_currency?: string
+  status: Shipment['status']
+  client_purchased: boolean
+  customer_po_number: string
+  fulfillment_type: Shipment['fulfillment_type']
+  warehouse_name: string
+  notes: string
+  total_containers: string
+  total_gross_weight_kg: string
+  total_cbm: string
 }
 
 function App() {
   const [shipments, setShipments] = useState<Shipment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [editingShipment, setEditingShipment] = useState<Shipment | null>(null)
+  const [form, setForm] = useState<ShipmentForm | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -45,6 +81,86 @@ function App() {
     void loadShipments()
     return () => controller.abort()
   }, [])
+
+  function startEditing(shipment: Shipment) {
+    setEditingShipment(shipment)
+    setSaveError('')
+    setForm({
+      bol_number: shipment.bol_number,
+      item_product: shipment.item_product,
+      mill: shipment.mill,
+      price: shipment.price == null ? '' : String(shipment.price),
+      price_currency: shipment.price_currency,
+      destination: shipment.destination,
+      order_date: shipment.order_date ?? '',
+      eta: shipment.eta ?? '',
+      status: shipment.status,
+      client_purchased: shipment.client_purchased,
+      customer_po_number: shipment.customer_po_number ?? '',
+      fulfillment_type: shipment.fulfillment_type,
+      warehouse_name: shipment.warehouse_name ?? '',
+      notes: shipment.notes,
+      total_containers: shipment.total_containers == null ? '' : String(shipment.total_containers),
+      total_gross_weight_kg: shipment.total_gross_weight_kg == null ? '' : String(shipment.total_gross_weight_kg),
+      total_cbm: shipment.total_cbm == null ? '' : String(shipment.total_cbm),
+    })
+  }
+
+  function updateForm<K extends keyof ShipmentForm>(field: K, value: ShipmentForm[K]) {
+    setForm((current) => current ? { ...current, [field]: value } : current)
+  }
+
+  async function saveShipment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editingShipment || !form) return
+
+    setSaving(true)
+    setSaveError('')
+    const payload = {
+      bol_number: form.bol_number,
+      item_product: form.item_product,
+      mill: form.mill,
+      price: form.price === '' ? null : Number(form.price),
+      price_currency: form.price_currency,
+      destination: form.destination,
+      order_date: form.order_date || null,
+      eta: form.eta || null,
+      status: form.status,
+      client_purchased: form.client_purchased,
+      customer_po_number: form.customer_po_number || null,
+      fulfillment_type: form.fulfillment_type,
+      warehouse_name: form.warehouse_name || null,
+      notes: form.notes,
+      total_containers: form.total_containers === '' ? null : Number(form.total_containers),
+      total_gross_weight_kg: form.total_gross_weight_kg === '' ? null : Number(form.total_gross_weight_kg),
+      total_cbm: form.total_cbm === '' ? null : Number(form.total_cbm),
+    }
+
+    try {
+      const response = await fetch(`/api/shipments/${editingShipment.id}/`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error ?? `Request failed (${response.status})`)
+      }
+
+      const updatedShipment: Shipment = await response.json()
+      setShipments((current) => current.map((shipment) => (
+        shipment.id === editingShipment.id
+          ? { ...shipment, ...updatedShipment, ...payload }
+          : shipment
+      )))
+      setEditingShipment(null)
+      setForm(null)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save shipment')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <main className="shipments">
@@ -78,30 +194,202 @@ function App() {
                 <th scope="col">ETA</th>
                 <th scope="col">Status</th>
                 <th scope="col">Price</th>
+                <th scope="col"><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {shipments.map((shipment) => (
-                <tr key={shipment.id}>
-                  <td className="bol-number">{shipment.bol_number}</td>
-                  <td>{shipment.item_product}</td>
-                  <td>{shipment.mill}</td>
-                  <td>{shipment.destination}</td>
-                  <td>{shipment.eta}</td>
-                  <td>
-                    <span className={`status status-${shipment.status}`}>
-                      {shipment.status.replaceAll('_', ' ')}
-                    </span>
-                  </td>
-                  <td>
-                    {shipment.price == null
-                      ? '—'
-                      : `${shipment.price_currency ?? 'USD'} ${shipment.price.toLocaleString()}`}
-                  </td>
-                </tr>
-              ))}
+              {shipments.map((shipment) => {
+                const isExpanded = expandedShipmentId === shipment.id
+                const toggleNotes = () => setExpandedShipmentId(isExpanded ? null : shipment.id)
+
+                return (
+                  <Fragment key={shipment.id}>
+                    <tr
+                      className="shipment-row"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      aria-controls={`shipment-notes-${shipment.id}`}
+                      onClick={toggleNotes}
+                      onKeyDown={(event) => {
+                        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault()
+                          toggleNotes()
+                        }
+                      }}
+                    >
+                      <td className="bol-number">{shipment.bol_number}</td>
+                      <td>{shipment.item_product}</td>
+                      <td>{shipment.mill}</td>
+                      <td>{shipment.destination}</td>
+                      <td>{shipment.eta || '—'}</td>
+                      <td>
+                        <span className={`status status-${shipment.status}`}>
+                          {shipment.status.replaceAll('_', ' ')}
+                        </span>
+                      </td>
+                      <td>
+                        {shipment.price == null
+                          ? '—'
+                          : `${shipment.price_currency || 'USD'} ${shipment.price.toLocaleString()}`}
+                      </td>
+                      <td className="shipment-actions">
+                        <button
+                          type="button"
+                          className="edit-button"
+                          aria-label={`Edit shipment ${shipment.bol_number}`}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            startEditing(shipment)
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr className="shipment-notes-row">
+                        <td id={`shipment-notes-${shipment.id}`} colSpan={8}>
+                          <div className="shipment-notes-content">
+                            <strong>Notes</strong>
+                            <p>{shipment.notes || 'No notes for this shipment.'}</p>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {editingShipment && form && (
+        <div className="edit-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !saving) {
+            setEditingShipment(null)
+            setForm(null)
+          }
+        }}>
+          <section
+            className="edit-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-shipment-title"
+          >
+            <header className="edit-dialog-header">
+              <div>
+                <p className="eyebrow">SHIPMENT DETAILS</p>
+                <h2 id="edit-shipment-title">Edit shipment</h2>
+              </div>
+              <button
+                type="button"
+                className="dialog-close"
+                aria-label="Close edit shipment form"
+                disabled={saving}
+                onClick={() => { setEditingShipment(null); setForm(null) }}
+              >
+                ×
+              </button>
+            </header>
+
+            <form className="edit-form" onSubmit={saveShipment}>
+              <div className="edit-fields">
+                <label>
+                  BOL number
+                  <input required name="bol_number" value={form.bol_number} onChange={(event) => updateForm('bol_number', event.target.value)} />
+                </label>
+                <label>
+                  Product
+                  <input name="item_product" value={form.item_product} onChange={(event) => updateForm('item_product', event.target.value)} />
+                </label>
+                <label>
+                  Mill
+                  <input name="mill" value={form.mill} onChange={(event) => updateForm('mill', event.target.value)} />
+                </label>
+                <label>
+                  Destination
+                  <input name="destination" value={form.destination} onChange={(event) => updateForm('destination', event.target.value)} />
+                </label>
+                <label>
+                  Order date
+                  <input type="date" name="order_date" value={form.order_date} onChange={(event) => updateForm('order_date', event.target.value)} />
+                </label>
+                <label>
+                  ETA
+                  <input type="date" name="eta" value={form.eta} onChange={(event) => updateForm('eta', event.target.value)} />
+                </label>
+                <label>
+                  Status
+                  <select value={form.status} onChange={(event) => updateForm('status', event.target.value as Shipment['status'])}>
+                    <option value="ordered">Ordered</option>
+                    <option value="in_transit">In transit</option>
+                    <option value="arrived_port">Arrived at port</option>
+                    <option value="delivered">Delivered</option>
+                  </select>
+                </label>
+                <label>
+                  Fulfillment
+                  <select value={form.fulfillment_type} onChange={(event) => updateForm('fulfillment_type', event.target.value as Shipment['fulfillment_type'])}>
+                    <option value="client_pickup">Client pickup</option>
+                    <option value="warehouse_storage">Warehouse storage</option>
+                  </select>
+                </label>
+                <label>
+                  Price
+                  <input type="number" step="any" name="price" value={form.price} onChange={(event) => updateForm('price', event.target.value)} />
+                </label>
+                <label>
+                  Currency
+                  <input name="price_currency" value={form.price_currency} onChange={(event) => updateForm('price_currency', event.target.value)} />
+                </label>
+                <label>
+                  Customer PO number
+                  <input name="customer_po_number" value={form.customer_po_number} onChange={(event) => updateForm('customer_po_number', event.target.value)} />
+                </label>
+                <label>
+                  Warehouse name
+                  <input name="warehouse_name" value={form.warehouse_name} onChange={(event) => updateForm('warehouse_name', event.target.value)} />
+                </label>
+                <label>
+                  Total containers
+                  <input type="number" step="1" name="total_containers" value={form.total_containers} onChange={(event) => updateForm('total_containers', event.target.value)} />
+                </label>
+                <label>
+                  Gross weight (kg)
+                  <input type="number" step="any" name="total_gross_weight_kg" value={form.total_gross_weight_kg} onChange={(event) => updateForm('total_gross_weight_kg', event.target.value)} />
+                </label>
+                <label>
+                  Total CBM
+                  <input type="number" step="any" name="total_cbm" value={form.total_cbm} onChange={(event) => updateForm('total_cbm', event.target.value)} />
+                </label>
+                <label className="checkbox-field">
+                  <input type="checkbox" checked={form.client_purchased} onChange={(event) => updateForm('client_purchased', event.target.checked)} />
+                  Client purchased
+                </label>
+                <label className="notes-field">
+                  Notes
+                  <textarea rows={3} value={form.notes} onChange={(event) => updateForm('notes', event.target.value)} />
+                </label>
+              </div>
+
+              {saveError && <p className="form-error" role="alert">{saveError}</p>}
+
+              <footer className="edit-form-actions">
+                <button
+                  type="button"
+                  className="cancel-button"
+                  disabled={saving}
+                  onClick={() => { setEditingShipment(null); setForm(null) }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="save-button" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save changes'}
+                </button>
+              </footer>
+            </form>
+          </section>
         </div>
       )}
     </main>
