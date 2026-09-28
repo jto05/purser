@@ -2,7 +2,7 @@
   width: 100%;
   padding: 40px 36px 56px;
   box-sizing: border-box;
-  color: #25343a;
+  color: var(--shipment-text);
   text-align: left;
 }
 
@@ -12,19 +12,19 @@
   justify-content: space-between;
   gap: 20px;
   padding-bottom: 24px;
-  border-bottom: 1px solid #d9e0dd;
+  border-bottom: 1px solid var(--border);
 }
 
 .shipments-header h1 {
   margin: 4px 0 0;
-  color: #183b35;
+  color: var(--shipment-heading);
   font-size: 32px;
   line-height: 1.15;
 }
 
 .eyebrow {
   margin: 0;
-  color: #58746a;
+  color: var(--shipment-muted);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
@@ -32,7 +32,7 @@
 
 .shipment-count {
   padding-bottom: 4px;
-  color: #58746a;
+  color: var(--shipment-muted);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -51,7 +51,7 @@
 
 .shipment-table th {
   padding: 14px 12px;
-  color: #63736e;
+  color: var(--shipment-column);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
@@ -60,17 +60,27 @@
 
 .shipment-table td {
   padding: 15px 12px;
-  border-top: 1px solid #354741;
-  color:  #e5eae7;
+  border-top: 1px solid var(--shipment-rule);
+  color: var(--shipment-text);
   white-space: nowrap;
 }
 
+.shipment-table tbody tr {
+  background: var(--shipment-row);
+  transition: background-color 150ms ease;
+}
+
 .shipment-table tbody tr:hover {
-  background: #f5f8f6;
+  background: var(--shipment-hover);
+}
+
+.shipment-table tbody tr:hover td,
+.shipment-table tbody tr:hover .bol-number {
+  color: #fff;
 }
 
 .shipment-table .bol-number {
-  color: #183b35;
+  color: var(--shipment-heading);
   font-weight: 700;
 }
 
@@ -78,30 +88,30 @@
   display: inline-block;
   padding: 4px 8px;
   border-radius: 4px;
-  background: #edf1ef;
-  color: #53635d;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-text);
   font-size: 11px;
   text-transform: capitalize;
 }
 
 .status-in_transit {
-  background: #dfc100;
-  color: #000000;
+  background: var(--status-transit-bg);
+  color: var(--status-transit-text);
 }
 
 .status-arrived_port {
-  background: #fff1dc;
-  color: #815514;
+  background: var(--status-arrived-bg);
+  color: var(--status-arrived-text);
 }
 
 .status-delivered {
-  background: #01d155;
-  color: #FFFFFF;
+  background: var(--status-delivered-bg);
+  color: var(--status-delivered-text);
 }
 
 .request-message {
   padding: 28px 0;
-  color: #58746a;
+  color: var(--shipment-muted);
   font-size: 14px;
 }
 
