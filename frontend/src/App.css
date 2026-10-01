@@ -22,6 +22,12 @@
   line-height: 1.15;
 }
 
+.shipments-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
 .eyebrow {
   margin: 0;
   color: var(--shipment-muted);
@@ -35,6 +41,24 @@
   color: var(--shipment-muted);
   font-size: 13px;
   white-space: nowrap;
+}
+
+.add-shipment-button {
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 1px solid var(--shipment-heading);
+  border-radius: 4px;
+  background: var(--shipment-heading);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.add-shipment-button:hover {
+  filter: brightness(1.12);
 }
 
 .shipment-table-wrap {
@@ -337,6 +361,12 @@
 
   .shipments-header {
     align-items: start;
+  }
+
+  .shipments-header-tools {
+    align-items: flex-end;
+    flex-direction: column-reverse;
+    gap: 8px;
   }
 
   .shipments-header h1 {

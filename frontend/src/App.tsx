@@ -49,6 +49,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingShipment, setEditingShipment] = useState<Shipment | null>(null)
+  const [isCreating, setIsCreating] = useState(false)
   const [form, setForm] = useState<ShipmentForm | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -84,6 +85,7 @@ function App() {
 
   function startEditing(shipment: Shipment) {
     setEditingShipment(shipment)
+    setIsCreating(false)
     setSaveError('')
     setForm({
       bol_number: shipment.bol_number,
@@ -106,13 +108,38 @@ function App() {
     })
   }
 
+  function startCreating() {
+    setEditingShipment(null)
+    setIsCreating(true)
+    setSaveError('')
+    setForm({
+      bol_number: '',
+      item_product: '',
+      mill: '',
+      price: '',
+      price_currency: 'USD',
+      destination: '',
+      order_date: '',
+      eta: '',
+      status: 'ordered',
+      client_purchased: false,
+      customer_po_number: '',
+      fulfillment_type: 'client_pickup',
+      warehouse_name: '',
+      notes: '',
+      total_containers: '',
+      total_gross_weight_kg: '',
+      total_cbm: '',
+    })
+  }
+
   function updateForm<K extends keyof ShipmentForm>(field: K, value: ShipmentForm[K]) {
     setForm((current) => current ? { ...current, [field]: value } : current)
   }
 
   async function saveShipment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editingShipment || !form) return
+    if ((!editingShipment && !isCreating) || !form) return
 
     setSaving(true)
     setSaveError('')
@@ -137,23 +164,31 @@ function App() {
     }
 
     try {
-      const response = await fetch(`/api/shipments/${editingShipment.id}/`, {
-        method: 'PUT',
+      const response = await fetch(
+        editingShipment ? `/api/shipments/${editingShipment.id}/` : '/api/shipments/',
+        {
+        method: editingShipment ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      })
+        },
+      )
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string }
         throw new Error(body.error ?? `Request failed (${response.status})`)
       }
 
-      const updatedShipment: Shipment = await response.json()
-      setShipments((current) => current.map((shipment) => (
-        shipment.id === editingShipment.id
-          ? { ...shipment, ...updatedShipment, ...payload }
-          : shipment
-      )))
+      const savedShipment: Shipment = await response.json()
+      if (editingShipment) {
+        setShipments((current) => current.map((shipment) => (
+          shipment.id === editingShipment.id
+            ? { ...shipment, ...savedShipment, ...payload }
+            : shipment
+        )))
+      } else {
+        setShipments((current) => [...current, savedShipment])
+      }
       setEditingShipment(null)
+      setIsCreating(false)
       setForm(null)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Unable to save shipment')
@@ -169,9 +204,14 @@ function App() {
           <p className="eyebrow">TRANSITLOG</p>
           <h1>Shipments</h1>
         </div>
-        <p className="shipment-count">
-          {loading ? 'Loading shipments' : `${shipments.length} total`}
-        </p>
+        <div className="shipments-header-tools">
+          <p className="shipment-count">
+            {loading ? 'Loading shipments' : `${shipments.length} total`}
+          </p>
+          <button type="button" className="add-shipment-button" onClick={startCreating}>
+            + Add shipment
+          </button>
+        </div>
       </header>
 
       {error ? (
@@ -264,10 +304,11 @@ function App() {
         </div>
       )}
 
-      {editingShipment && form && (
+      {(editingShipment || isCreating) && form && (
         <div className="edit-overlay" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !saving) {
             setEditingShipment(null)
+            setIsCreating(false)
             setForm(null)
           }
         }}>
@@ -280,14 +321,14 @@ function App() {
             <header className="edit-dialog-header">
               <div>
                 <p className="eyebrow">SHIPMENT DETAILS</p>
-                <h2 id="edit-shipment-title">Edit shipment</h2>
+                <h2 id="edit-shipment-title">{isCreating ? 'Add shipment' : 'Edit shipment'}</h2>
               </div>
               <button
                 type="button"
                 className="dialog-close"
                 aria-label="Close edit shipment form"
                 disabled={saving}
-                onClick={() => { setEditingShipment(null); setForm(null) }}
+                onClick={() => { setEditingShipment(null); setIsCreating(false); setForm(null) }}
               >
                 ×
               </button>
@@ -380,12 +421,12 @@ function App() {
                   type="button"
                   className="cancel-button"
                   disabled={saving}
-                  onClick={() => { setEditingShipment(null); setForm(null) }}
+                  onClick={() => { setEditingShipment(null); setIsCreating(false); setForm(null) }}
                 >
                   Cancel
                 </button>
                 <button type="submit" className="save-button" disabled={saving}>
-                  {saving ? 'Saving…' : 'Save changes'}
+                  {saving ? 'Saving…' : isCreating ? 'Create shipment' : 'Save changes'}
                 </button>
               </footer>
             </form>
