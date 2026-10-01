@@ -82,6 +82,36 @@
   white-space: nowrap;
 }
 
+.sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort-button:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 3px;
+}
+
+.sort-indicator {
+  color: var(--shipment-muted);
+  opacity: 0.55;
+}
+
+.sort-indicator.active {
+  color: var(--shipment-heading);
+  opacity: 1;
+}
+
 .shipment-table td {
   padding: 15px 12px;
   border-top: 1px solid var(--shipment-rule);

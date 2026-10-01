@@ -24,6 +24,40 @@ type Shipment = {
   updated_at?: string
 }
 
+type ShipmentSortKey = 'bol_number' | 'item_product' | 'mill' | 'destination' | 'eta' | 'status' | 'price'
+type SortDirection = 'asc' | 'desc'
+
+const sortColumns: { key: ShipmentSortKey; label: string }[] = [
+  { key: 'bol_number', label: 'BOL number' },
+  { key: 'item_product', label: 'Product' },
+  { key: 'mill', label: 'Mill' },
+  { key: 'destination', label: 'Destination' },
+  { key: 'eta', label: 'ETA' },
+  { key: 'status', label: 'Status' },
+  { key: 'price', label: 'Price' },
+]
+
+const shipmentCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function compareShipments(
+  left: Shipment,
+  right: Shipment,
+  key: ShipmentSortKey,
+  direction: SortDirection,
+) {
+  const leftValue = left[key]
+  const rightValue = right[key]
+  if (leftValue == null) return rightValue == null ? 0 : 1
+  if (rightValue == null) return -1
+  let comparison: number
+  if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+    comparison = leftValue - rightValue
+  } else {
+    comparison = shipmentCollator.compare(String(leftValue), String(rightValue))
+  }
+  return direction === 'asc' ? comparison : -comparison
+}
+
 type ShipmentForm = {
   bol_number: string
   item_product: string
@@ -54,6 +88,12 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
+  const [sortKey, setSortKey] = useState<ShipmentSortKey>('eta')
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+
+  const sortedShipments = [...shipments].sort((left, right) => (
+    compareShipments(left, right, sortKey, sortDirection)
+  ))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -135,6 +175,15 @@ function App() {
 
   function updateForm<K extends keyof ShipmentForm>(field: K, value: ShipmentForm[K]) {
     setForm((current) => current ? { ...current, [field]: value } : current)
+  }
+
+  function toggleSort(key: ShipmentSortKey) {
+    if (sortKey === key) {
+      setSortDirection((current) => current === 'asc' ? 'desc' : 'asc')
+    } else {
+      setSortKey(key)
+      setSortDirection('asc')
+    }
   }
 
   async function saveShipment(event: React.FormEvent<HTMLFormElement>) {
@@ -227,18 +276,27 @@ function App() {
           <table className="shipment-table">
             <thead>
               <tr>
-                <th scope="col">BOL number</th>
-                <th scope="col">Product</th>
-                <th scope="col">Mill</th>
-                <th scope="col">Destination</th>
-                <th scope="col">ETA</th>
-                <th scope="col">Status</th>
-                <th scope="col">Price</th>
+                {sortColumns.map(({ key, label }) => (
+                  <th
+                    key={key}
+                    scope="col"
+                    aria-sort={sortKey === key
+                      ? sortDirection === 'asc' ? 'ascending' : 'descending'
+                      : 'none'}
+                  >
+                    <button type="button" className="sort-button" onClick={() => toggleSort(key)}>
+                      <span>{label}</span>
+                      <span className={sortKey === key ? 'sort-indicator active' : 'sort-indicator'} aria-hidden="true">
+                        {sortKey === key ? sortDirection === 'asc' ? '↑' : '↓' : '↕'}
+                      </span>
+                    </button>
+                  </th>
+                ))}
                 <th scope="col"><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {shipments.map((shipment) => {
+              {sortedShipments.map((shipment) => {
                 const isExpanded = expandedShipmentId === shipment.id
                 const toggleNotes = () => setExpandedShipmentId(isExpanded ? null : shipment.id)
 
