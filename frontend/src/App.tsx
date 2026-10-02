@@ -24,17 +24,17 @@ type Shipment = {
   updated_at?: string
 }
 
-type ShipmentSortKey = 'bol_number' | 'item_product' | 'mill' | 'destination' | 'eta' | 'status' | 'price'
+type ShipmentSortKey = 'bol_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
 type SortDirection = 'asc' | 'desc'
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'bol_number', label: 'BOL number' },
-  { key: 'item_product', label: 'Product' },
+  { key: 'status', label: 'Status' },
   { key: 'mill', label: 'Mill' },
   { key: 'destination', label: 'Destination' },
   { key: 'eta', label: 'ETA' },
-  { key: 'status', label: 'Status' },
   { key: 'price', label: 'Price' },
+  { key: 'fulfillment_type', label: 'Fulfillment' },
 ]
 
 const shipmentCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -316,19 +316,23 @@ function App() {
                       }}
                     >
                       <td className="bol-number">{shipment.bol_number}</td>
-                      <td>{shipment.item_product}</td>
-                      <td>{shipment.mill}</td>
-                      <td>{shipment.destination}</td>
-                      <td>{shipment.eta || '—'}</td>
                       <td>
                         <span className={`status status-${shipment.status}`}>
                           {shipment.status.replaceAll('_', ' ')}
                         </span>
                       </td>
+                      <td>{shipment.mill}</td>
+                      <td>{shipment.destination}</td>
+                      <td>{shipment.eta || '—'}</td>
                       <td>
                         {shipment.price == null
                           ? '—'
                           : `${shipment.price_currency || 'USD'} ${shipment.price.toLocaleString()}`}
+                      </td>
+                      <td>
+                        {shipment.fulfillment_type === 'client_pickup'
+                          ? 'Client pickup'
+                          : 'Warehouse storage'}
                       </td>
                       <td className="shipment-actions">
                         <button
@@ -350,6 +354,24 @@ function App() {
                           <div className="shipment-notes-content">
                             <strong>Notes</strong>
                             <p>{shipment.notes || 'No notes for this shipment.'}</p>
+                            <dl className="shipment-extra-details">
+                              <div>
+                                <dt>Customer PO Number</dt>
+                                <dd>{shipment.customer_po_number || '—'}</dd>
+                              </div>
+                              <div>
+                                <dt>Total Containers</dt>
+                                <dd>{shipment.total_containers ?? '—'}</dd>
+                              </div>
+                              <div>
+                                <dt>Gross Weight</dt>
+                                <dd>{shipment.total_gross_weight_kg == null ? '—' : `${shipment.total_gross_weight_kg.toLocaleString()} kg`}</dd>
+                              </div>
+                              <div>
+                                <dt>Total CBM</dt>
+                                <dd>{shipment.total_cbm ?? '—'}</dd>
+                              </div>
+                            </dl>
                           </div>
                         </td>
                       </tr>
