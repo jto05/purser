@@ -30,7 +30,8 @@ These are the parts the API depends on most tightly — change with care:
 - `shipments` column names/types (scanned positionally in `backend/internal/httpapi/shipments.go`)
 - `status` and `fulfillment_type` CHECK values (mirrored as Go enums in `backend/internal/domain/shipment.go`)
 - `bol_number` UNIQUE constraint
-- `idx_shipments_search` — the list endpoint's free-text search expression
+- `idx_shipments_search` — the list endpoint's free-text search expression (mirrored verbatim as `searchExpr` in `backend/internal/store/shipments.go`)
+- `shipments_set_updated_at` trigger — the backend relies on it to maintain `updated_at`
 - `order_date`/`eta` being `date` (not `timestamptz`)
 
 ## Commands
