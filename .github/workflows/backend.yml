@@ -1,0 +1,38 @@
+name: backend
+
+on:
+  pull_request:
+    paths: ["backend/**", "database/migrations/**"]
+  push:
+    branches: [main]
+    paths: ["backend/**", "database/migrations/**"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: transitlog
+          POSTGRES_PASSWORD: transitlog
+          POSTGRES_DB: transitlog
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U transitlog -d transitlog"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Lint (gofmt, go vet)
+        run: make lint
+      - name: Unit + integration tests
+        env:
+          TEST_DATABASE_URL: postgres://transitlog:transitlog@localhost:5432/transitlog?sslmode=disable
+        run: go test -count=1 ./...
