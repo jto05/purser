@@ -18,15 +18,15 @@ import (
 // never reaches the query as anything but a value bound via a placeholder,
 // and column identifiers are only ever looked up through this map.
 var sortableColumns = map[string]string{
-	"bol_number":  "bol_number",
+	"bol_number":   "bol_number",
 	"item_product": "item_product",
-	"mill":        "mill",
-	"price":       "price",
-	"destination": "destination",
-	"order_date":  "order_date",
-	"eta":         "eta",
-	"status":      "status",
-	"created_at":  "created_at",
+	"mill":         "mill",
+	"price":        "price",
+	"destination":  "destination",
+	"order_date":   "order_date",
+	"eta":          "eta",
+	"status":       "status",
+	"created_at":   "created_at",
 }
 
 // filterableColumns is the equivalent allowlist for equality filters in WHERE.

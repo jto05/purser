@@ -15,9 +15,9 @@ import (
 // through the backend (validated here, not trusted from the client); only
 // downloads use presigned URLs so bytes flow browser<->S3 directly.
 type Store struct {
-	client     *s3.Client
-	presigner  *s3.PresignClient
-	bucket     string
+	client    *s3.Client
+	presigner *s3.PresignClient
+	bucket    string
 }
 
 func NewStore(ctx context.Context, region, bucket string) (*Store, error) {
