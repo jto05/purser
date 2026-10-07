@@ -1,0 +1,217 @@
+// Package store owns every SQL query the API runs. Handlers in httpapi only
+// parse, validate and encode; they never see SQL or pgx error types.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"transitlog/backend/internal/domain"
+)
+
+// shipmentColumns and scanShipment are the single place the shipments column
+// order is written down; every SELECT/RETURNING uses both together.
+const shipmentColumns = `id, bol_number, item_product, mill, price, price_currency, destination,
+	order_date, eta, status, client_purchased, customer_po_number,
+	fulfillment_type, warehouse_name, notes, total_containers,
+	total_gross_weight_kg, total_cbm, created_at, updated_at`
+
+func scanShipment(row pgx.Row) (domain.Shipment, error) {
+	var sh domain.Shipment
+	err := row.Scan(
+		&sh.ID, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
+		&sh.Destination, &sh.OrderDate, &sh.ETA, &sh.Status, &sh.ClientPurchased,
+		&sh.CustomerPONumber, &sh.FulfillmentType, &sh.WarehouseName, &sh.Notes,
+		&sh.TotalContainers, &sh.TotalGrossWeightKg, &sh.TotalCBM, &sh.CreatedAt, &sh.UpdatedAt,
+	)
+	return sh, err
+}
+
+// inputArgs returns ShipmentInput fields in the column order used by the
+// INSERT and UPDATE statements below ($1..$17).
+func inputArgs(in domain.ShipmentInput) []any {
+	return []any{
+		in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
+		in.OrderDate, in.ETA, in.Status, in.ClientPurchased, in.CustomerPONumber,
+		in.FulfillmentType, in.WarehouseName, in.Notes, in.TotalContainers,
+		in.TotalGrossWeightKg, in.TotalCBM,
+	}
+}
+
+type Shipments struct {
+	db *pgxpool.Pool
+}
+
+func NewShipments(db *pgxpool.Pool) *Shipments {
+	return &Shipments{db: db}
+}
+
+// ListResult is one page of shipments plus the total match count, so a
+// client can render pagination controls.
+type ListResult struct {
+	Items    []domain.Shipment `json:"items"`
+	Total    int64             `json:"total"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"page_size"`
+}
+
+func (s *Shipments) List(ctx context.Context, p ListParams) (ListResult, error) {
+	listSQL, countSQL, args, err := buildListQuery(p)
+	if err != nil {
+		return ListResult{}, &domain.ValidationError{Msg: err.Error()}
+	}
+
+	res := ListResult{Items: []domain.Shipment{}, Page: max(p.Page, 1), PageSize: p.PageSize}
+	if err := s.db.QueryRow(ctx, countSQL, args...).Scan(&res.Total); err != nil {
+		return ListResult{}, fmt.Errorf("count shipments: %w", err)
+	}
+
+	err = s.each(ctx, listSQL, args, func(sh domain.Shipment) error {
+		res.Items = append(res.Items, sh)
+		return nil
+	})
+	return res, err
+}
+
+// Each streams every shipment matching p (ignoring pagination) to fn, for
+// exports that shouldn't hold the whole result in memory.
+func (s *Shipments) Each(ctx context.Context, p ListParams, fn func(domain.Shipment) error) error {
+	p.PageSize = 0
+	listSQL, _, args, err := buildListQuery(p)
+	if err != nil {
+		return &domain.ValidationError{Msg: err.Error()}
+	}
+	return s.each(ctx, listSQL, args, fn)
+}
+
+func (s *Shipments) each(ctx context.Context, query string, args []any, fn func(domain.Shipment) error) error {
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("list shipments: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		sh, err := scanShipment(rows)
+		if err != nil {
+			return fmt.Errorf("scan shipment: %w", err)
+		}
+		if err := fn(sh); err != nil {
+			return err
+		}
+	}
+	// Without this, an error partway through iteration (e.g. a dropped
+	// connection) would silently return a truncated list.
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list shipments: %w", err)
+	}
+	return nil
+}
+
+func (s *Shipments) Get(ctx context.Context, id uuid.UUID) (domain.Shipment, error) {
+	sh, err := scanShipment(s.db.QueryRow(ctx,
+		`SELECT `+shipmentColumns+` FROM shipments WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Shipment{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Shipment{}, fmt.Errorf("get shipment: %w", err)
+	}
+	return sh, nil
+}
+
+// Create inserts a shipment. in must already be Normalize()d.
+func (s *Shipments) Create(ctx context.Context, in domain.ShipmentInput) (domain.Shipment, error) {
+	sh, err := scanShipment(s.db.QueryRow(ctx, `
+		INSERT INTO shipments (
+			bol_number, item_product, mill, price, price_currency, destination,
+			order_date, eta, status, client_purchased, customer_po_number,
+			fulfillment_type, warehouse_name, notes, total_containers,
+			total_gross_weight_kg, total_cbm
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+		RETURNING `+shipmentColumns,
+		inputArgs(in)...,
+	))
+	if err != nil {
+		return domain.Shipment{}, translate(err)
+	}
+	return sh, nil
+}
+
+// Update replaces every editable field of shipment id. in must already be
+// Normalize()d. If ifUnmodifiedSince is non-nil, the update only applies when
+// the row's updated_at still equals it; otherwise ErrStale is returned.
+// updated_at itself is maintained by the shipments_set_updated_at trigger.
+func (s *Shipments) Update(ctx context.Context, id uuid.UUID, in domain.ShipmentInput, ifUnmodifiedSince *time.Time) (domain.Shipment, error) {
+	args := append(inputArgs(in), id, ifUnmodifiedSince)
+	sh, err := scanShipment(s.db.QueryRow(ctx, `
+		UPDATE shipments SET
+			bol_number = $1, item_product = $2, mill = $3, price = $4, price_currency = $5,
+			destination = $6, order_date = $7, eta = $8, status = $9, client_purchased = $10,
+			customer_po_number = $11, fulfillment_type = $12, warehouse_name = $13, notes = $14,
+			total_containers = $15, total_gross_weight_kg = $16, total_cbm = $17
+		WHERE id = $18 AND ($19::timestamptz IS NULL OR updated_at = $19)
+		RETURNING `+shipmentColumns,
+		args...,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either the row doesn't exist or the concurrency check failed —
+		// tell them apart so the client knows whether to reload or give up.
+		if ifUnmodifiedSince != nil {
+			if _, getErr := s.Get(ctx, id); getErr == nil {
+				return domain.Shipment{}, ErrStale
+			}
+		}
+		return domain.Shipment{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Shipment{}, translate(err)
+	}
+	return sh, nil
+}
+
+func (s *Shipments) Delete(ctx context.Context, id uuid.UUID) error {
+	cmd, err := s.db.Exec(ctx, `DELETE FROM shipments WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete shipment: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// distinctColumns are the columns DistinctValues may read. Callers pass a
+// fixed key; it is never interpolated into SQL unless found here.
+var distinctColumns = map[string]string{
+	"mill":           "mill",
+	"destination":    "destination",
+	"warehouse_name": "warehouse_name",
+}
+
+// DistinctValues backs the typeahead endpoints: up to 100 distinct non-empty
+// values currently used in the given column, alphabetically.
+func (s *Shipments) DistinctValues(ctx context.Context, key string) ([]string, error) {
+	col, ok := distinctColumns[key]
+	if !ok {
+		return nil, fmt.Errorf("unknown distinct column %q", key)
+	}
+	rows, err := s.db.Query(ctx, fmt.Sprintf(`
+		SELECT DISTINCT %[1]s FROM shipments
+		WHERE %[1]s IS NOT NULL AND %[1]s <> ''
+		ORDER BY %[1]s LIMIT 100`, col))
+	if err != nil {
+		return nil, fmt.Errorf("distinct %s: %w", col, err)
+	}
+	values, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("distinct %s: %w", col, err)
+	}
+	return values, nil
+}

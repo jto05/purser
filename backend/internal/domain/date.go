@@ -65,3 +65,16 @@ func (d Date) Value() (driver.Value, error) {
 	}
 	return d.Time, nil
 }
+
+// ParseDate parses a "YYYY-MM-DD" string (e.g. from a query parameter).
+// An empty string yields an invalid (null) Date and no error.
+func ParseDate(s string) (Date, error) {
+	if s == "" {
+		return Date{}, nil
+	}
+	t, err := time.Parse(dateLayout, s)
+	if err != nil {
+		return Date{}, fmt.Errorf("date must be in YYYY-MM-DD format: %w", err)
+	}
+	return Date{Time: t, Valid: true}, nil
+}
