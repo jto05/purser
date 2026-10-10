@@ -1,35 +1,66 @@
-# React + TypeScript + Vite
+# Transitlog Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+This is the Vite + React frontend for the Transitlog app.
 
-Currently, two official plugins are available:
+## Prerequisites
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js 18 or newer
+- npm
 
-## React Compiler
+## Install dependencies
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+From the repository root:
 
-Note: This will impact Vite dev & build performances.
-You can also try [the experimental native React Compiler support in plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md#rust-react-compiler) by using `compiler: true` in the plugin options instead of using the Babel plugin.
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+cd frontend
+npm install
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Start the app in development mode
+
+```bash
+cd frontend
+npm run dev
+```
+
+This starts the Vite development server. By default, the app is usually available at:
+
+```text
+http://localhost:5173
+```
+
+If you want to expose it on the network or avoid local host binding issues, run:
+
+```bash
+npm run dev -- --host 0.0.0.0
+```
+
+## Build for production
+
+```bash
+cd frontend
+npm run build
+```
+
+This creates a production build in the `dist/` directory.
+
+## Preview the production build
+
+```bash
+cd frontend
+npm run preview -- --host 0.0.0.0
+```
+
+The preview server runs locally and serves the generated production bundle.
+
+## Linting
+
+```bash
+cd frontend
+npm run lint
+```
+
+## Notes
+
+- The frontend is served by Vite and hot-reloads during development.
+- If the default port is already in use, Vite will automatically choose the next available port and print the new URL in the terminal.
