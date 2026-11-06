@@ -34,7 +34,7 @@ func (s Status) Valid() bool {
 type FulfillmentType string
 
 const (
-	FulfillmentClientPickup    FulfillmentType = "client_pickup"
+	FulfillmentClientPickup     FulfillmentType = "client_pickup"
 	FulfillmentWarehouseStorage FulfillmentType = "warehouse_storage"
 )
 
@@ -49,25 +49,26 @@ func (f FulfillmentType) Valid() bool {
 // Shipment is one row per Bill of Lading.
 type Shipment struct {
 	ID                 uuid.UUID       `json:"id"`
+	ContainerNumber    string          `json:"container_number"`
 	BolNumber          string          `json:"bol_number"`
 	ItemProduct        string          `json:"item_product"`
 	Mill               string          `json:"mill"`
 	Price              *float64        `json:"price,omitempty"`
 	PriceCurrency      string          `json:"price_currency"`
-	Destination         string          `json:"destination"`
+	Destination        string          `json:"destination"`
 	OrderDate          Date            `json:"order_date"`
 	ETA                Date            `json:"eta"`
 	Status             Status          `json:"status"`
-	ClientPurchased     bool            `json:"client_purchased"`
-	CustomerPONumber    *string         `json:"customer_po_number,omitempty"`
-	FulfillmentType     FulfillmentType `json:"fulfillment_type"`
-	WarehouseName       *string         `json:"warehouse_name,omitempty"`
-	Notes               string          `json:"notes"`
-	TotalContainers     *int            `json:"total_containers,omitempty"`
-	TotalGrossWeightKg   *float64        `json:"total_gross_weight_kg,omitempty"`
-	TotalCBM            *float64        `json:"total_cbm,omitempty"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
+	ClientPurchased    bool            `json:"client_purchased"`
+	CustomerPONumber   *string         `json:"customer_po_number,omitempty"`
+	FulfillmentType    FulfillmentType `json:"fulfillment_type"`
+	WarehouseName      *string         `json:"warehouse_name,omitempty"`
+	Notes              string          `json:"notes"`
+	TotalContainers    *int            `json:"total_containers,omitempty"`
+	TotalGrossWeightKg *float64        `json:"total_gross_weight_kg,omitempty"`
+	TotalCBM           *float64        `json:"total_cbm,omitempty"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 // Attachment is a PDF (or other document) stored in S3 and linked to a shipment.
