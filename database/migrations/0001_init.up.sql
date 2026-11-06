@@ -35,7 +35,7 @@ CREATE INDEX idx_shipments_search ON shipments USING gin (
 
 CREATE TABLE package_items (
     id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    container_number  text NOT NULL UNIQUE,
+    shipment_id  uuid NOT NULL REFERENCES shipments (id) ON DELETE CASCADE,
     size           text NOT NULL,
     grade          text NOT NULL,
     thickness       numeric(12, 3) NOT NULL,
