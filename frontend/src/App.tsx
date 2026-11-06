@@ -26,6 +26,7 @@ type Shipment = {
 
 type ShipmentSortKey = 'bol_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
 type SortDirection = 'asc' | 'desc'
+type Theme = 'light' | 'dark'
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'bol_number', label: 'BOL number' },
@@ -79,6 +80,11 @@ type ShipmentForm = {
 }
 
 function App() {
+  const [theme, setTheme] = useState<Theme>(() => {
+    const savedTheme = localStorage.getItem('transitlog-theme')
+    if (savedTheme === 'light' || savedTheme === 'dark') return savedTheme
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  })
   const [shipments, setShipments] = useState<Shipment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -90,6 +96,11 @@ function App() {
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
   const [sortKey, setSortKey] = useState<ShipmentSortKey>('eta')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('transitlog-theme', theme)
+  }, [theme])
 
   const sortedShipments = [...shipments].sort((left, right) => (
     compareShipments(left, right, sortKey, sortDirection)
@@ -254,6 +265,15 @@ function App() {
           <h1>Shipments</h1>
         </div>
         <div className="shipments-header-tools">
+          <button
+            type="button"
+            className="theme-toggle"
+            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            aria-pressed={theme === 'dark'}
+            onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+          >
+            {theme === 'light' ? '☾ Dark mode' : '☀ Light mode'}
+          </button>
           <p className="shipment-count">
             {loading ? 'Loading shipments' : `${shipments.length} total`}
           </p>

@@ -28,6 +28,28 @@
   gap: 16px;
 }
 
+.theme-toggle {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--shipment-row);
+  color: var(--shipment-heading);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  border-color: var(--shipment-heading);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 2px;
+}
+
 .eyebrow {
   margin: 0;
   color: var(--shipment-muted);
