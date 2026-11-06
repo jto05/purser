@@ -3,6 +3,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto; -- gen_random_uuid()
 
 CREATE TABLE shipments (
     id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    container_number      text NOT NULL UNIQUE,
     bol_number            text NOT NULL UNIQUE,
     item_product          text NOT NULL DEFAULT '',
     mill                  text NOT NULL DEFAULT '',
@@ -13,7 +14,6 @@ CREATE TABLE shipments (
     eta                   date,
     status                text NOT NULL DEFAULT 'ordered'
                           CHECK (status IN ('ordered', 'in_transit', 'arrived_port', 'delivered')),
-    client_purchased      boolean NOT NULL DEFAULT false,
     customer_po_number    text,
     fulfillment_type      text NOT NULL DEFAULT 'client_pickup'
                           CHECK (fulfillment_type IN ('client_pickup', 'warehouse_storage')),
@@ -31,6 +31,17 @@ CREATE INDEX idx_shipments_order_date ON shipments (order_date);
 CREATE INDEX idx_shipments_status ON shipments (status);
 CREATE INDEX idx_shipments_search ON shipments USING gin (
     (item_product || ' ' || notes || ' ' || coalesce(customer_po_number, '')) gin_trgm_ops
+);
+
+CREATE TABLE package_items (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    container_number  text NOT NULL UNIQUE,
+    size           text NOT NULL,
+    grade          text NOT NULL,
+    thickness       numeric(12, 3) NOT NULL,
+    quantity       integer NOT NULL,
+    client_purchased      boolean NOT NULL DEFAULT false,
+    customer_po_number    text
 );
 
 CREATE TABLE attachments (
