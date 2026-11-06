@@ -18,16 +18,15 @@ import (
 // never reaches the query as anything but a value bound via a placeholder,
 // and column identifiers are only ever looked up through this map.
 var sortableColumns = map[string]string{
-	"container_number": "container_number",
-	"bol_number":       "bol_number",
-	"item_product":     "item_product",
-	"mill":             "mill",
-	"price":            "price",
-	"destination":      "destination",
-	"order_date":       "order_date",
-	"eta":              "eta",
-	"status":           "status",
-	"created_at":       "created_at",
+	"bol_number":  "bol_number",
+	"item_product": "item_product",
+	"mill":        "mill",
+	"price":       "price",
+	"destination": "destination",
+	"order_date":  "order_date",
+	"eta":         "eta",
+	"status":      "status",
+	"created_at":  "created_at",
 }
 
 // filterableColumns is the equivalent allowlist for equality filters in WHERE.
@@ -92,7 +91,7 @@ func (s *Server) handleListShipments(w http.ResponseWriter, r *http.Request) {
 
 	args = append(args, pageSize, (page-1)*pageSize)
 	query := fmt.Sprintf(`
-		SELECT id, container_number, bol_number, item_product, mill, price, price_currency, destination,
+		SELECT id, bol_number, item_product, mill, price, price_currency, destination,
 		       order_date, eta, status, client_purchased, customer_po_number,
 		       fulfillment_type, warehouse_name, notes, total_containers,
 		       total_gross_weight_kg, total_cbm, created_at, updated_at
@@ -114,7 +113,7 @@ func (s *Server) handleListShipments(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var sh domain.Shipment
 		if err := rows.Scan(
-			&sh.ID, &sh.ContainerNumber, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
+			&sh.ID, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
 			&sh.Destination, &sh.OrderDate, &sh.ETA, &sh.Status, &sh.ClientPurchased,
 			&sh.CustomerPONumber, &sh.FulfillmentType, &sh.WarehouseName, &sh.Notes,
 			&sh.TotalContainers, &sh.TotalGrossWeightKg, &sh.TotalCBM, &sh.CreatedAt, &sh.UpdatedAt,
@@ -159,13 +158,13 @@ func (s *Server) handleCreateShipment(w http.ResponseWriter, r *http.Request) {
 
 	row := s.db.QueryRow(r.Context(), `
 		INSERT INTO shipments (
-			container_number, bol_number, item_product, mill, price, price_currency, destination,
+			bol_number, item_product, mill, price, price_currency, destination,
 			order_date, eta, status, client_purchased, customer_po_number,
 			fulfillment_type, warehouse_name, notes, total_containers,
 			total_gross_weight_kg, total_cbm
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		RETURNING id, created_at, updated_at`,
-		in.ContainerNumber, in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
+		in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
 		in.OrderDate, in.ETA, in.Status, in.ClientPurchased, in.CustomerPONumber,
 		in.FulfillmentType, in.WarehouseName, in.Notes, in.TotalContainers,
 		in.TotalGrossWeightKg, in.TotalCBM,
@@ -187,13 +186,13 @@ func (s *Server) handleGetShipment(w http.ResponseWriter, r *http.Request) {
 
 	var sh domain.Shipment
 	err = s.db.QueryRow(r.Context(), `
-		SELECT id, container_number, bol_number, item_product, mill, price, price_currency, destination,
+		SELECT id, bol_number, item_product, mill, price, price_currency, destination,
 		       order_date, eta, status, client_purchased, customer_po_number,
 		       fulfillment_type, warehouse_name, notes, total_containers,
 		       total_gross_weight_kg, total_cbm, created_at, updated_at
 		FROM shipments WHERE id = $1`, id,
 	).Scan(
-		&sh.ID, &sh.ContainerNumber, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
+		&sh.ID, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
 		&sh.Destination, &sh.OrderDate, &sh.ETA, &sh.Status, &sh.ClientPurchased,
 		&sh.CustomerPONumber, &sh.FulfillmentType, &sh.WarehouseName, &sh.Notes,
 		&sh.TotalContainers, &sh.TotalGrossWeightKg, &sh.TotalCBM, &sh.CreatedAt, &sh.UpdatedAt,
@@ -229,13 +228,13 @@ func (s *Server) handleUpdateShipment(w http.ResponseWriter, r *http.Request) {
 
 	row := s.db.QueryRow(r.Context(), `
 		UPDATE shipments SET
-			container_number = $1, bol_number = $2, item_product = $3, mill = $4, price = $5, price_currency = $6,
-			destination = $7, order_date = $8, eta = $9, status = $10, client_purchased = $11,
-			customer_po_number = $12, fulfillment_type = $13, warehouse_name = $14, notes = $15,
-			total_containers = $16, total_gross_weight_kg = $17, total_cbm = $18, updated_at = now()
-		WHERE id = $19
+			bol_number = $1, item_product = $2, mill = $3, price = $4, price_currency = $5,
+			destination = $6, order_date = $7, eta = $8, status = $9, client_purchased = $10,
+			customer_po_number = $11, fulfillment_type = $12, warehouse_name = $13, notes = $14,
+			total_containers = $15, total_gross_weight_kg = $16, total_cbm = $17, updated_at = now()
+		WHERE id = $18
 		RETURNING created_at, updated_at`,
-		in.ContainerNumber, in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
+		in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
 		in.OrderDate, in.ETA, in.Status, in.ClientPurchased, in.CustomerPONumber,
 		in.FulfillmentType, in.WarehouseName, in.Notes, in.TotalContainers,
 		in.TotalGrossWeightKg, in.TotalCBM, id,
