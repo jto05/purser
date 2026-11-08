@@ -12,10 +12,11 @@ import (
 )
 
 var (
-	// ErrNotFound means no row matched the given id.
-	ErrNotFound = errors.New("not found")
-	// ErrDuplicateBOL means another shipment already has this bol_number.
-	ErrDuplicateBOL = errors.New("a shipment with this bol_number already exists")
+	// ErrNotFound means no shipment matched the given id.
+	ErrNotFound = errors.New("shipment not found")
+	// ErrDuplicateContainer means another shipment already has this
+	// container_number.
+	ErrDuplicateContainer = errors.New("a shipment with this container_number already exists")
 	// ErrStale means the row changed since the client read it (optimistic
 	// concurrency check on updated_at failed).
 	ErrStale = errors.New("shipment was modified by someone else; reload and retry")
@@ -38,8 +39,8 @@ func translate(err error) error {
 	}
 	switch pgErr.Code {
 	case pgUniqueViolation:
-		if pgErr.ConstraintName == "shipments_bol_number_key" {
-			return ErrDuplicateBOL
+		if pgErr.ConstraintName == "shipments_container_number_key" {
+			return ErrDuplicateContainer
 		}
 	case pgCheckViolation, pgNotNull:
 		return &domain.ValidationError{Msg: "violates constraint " + pgErr.ConstraintName}

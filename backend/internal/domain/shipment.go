@@ -1,5 +1,5 @@
-// Package domain defines TransitLog's core types (Shipment, Attachment,
-// Date) and the validation rules a shipment must satisfy. It has no
+// Package domain defines TransitLog's core types (Shipment, Package,
+// Attachment, Date) and the validation rules a shipment must satisfy. It has no
 // database or HTTP dependencies, so both layers can share it.
 //
 // This file holds the shipment and attachment types and Normalize, the
@@ -62,31 +62,33 @@ func (f FulfillmentType) Valid() bool {
 // partial update (PATCH) all funnel through it and through Normalize, so the
 // three paths can't drift apart in what they accept.
 type ShipmentInput struct {
-	BolNumber          string              `json:"bol_number"`
-	ItemProduct        string              `json:"item_product"`
-	Mill               string              `json:"mill"`
-	Price              decimal.NullDecimal `json:"price"`
-	PriceCurrency      string              `json:"price_currency"`
-	Destination        string              `json:"destination"`
-	OrderDate          Date                `json:"order_date"`
-	ETA                Date                `json:"eta"`
-	Status             Status              `json:"status"`
-	ClientPurchased    bool                `json:"client_purchased"`
-	CustomerPONumber   *string             `json:"customer_po_number"`
-	FulfillmentType    FulfillmentType     `json:"fulfillment_type"`
-	WarehouseName      *string             `json:"warehouse_name"`
-	Notes              string              `json:"notes"`
-	TotalContainers    *int                `json:"total_containers"`
-	TotalGrossWeightKg *float64            `json:"total_gross_weight_kg"`
-	TotalCBM           *float64            `json:"total_cbm"`
+	ContainerNumber string              `json:"container_number"`
+	BolNumber       string              `json:"bol_number"`
+	Mill            string              `json:"mill"`
+	Price           decimal.NullDecimal `json:"price"`
+	PriceCurrency   string              `json:"price_currency"`
+	Destination     string              `json:"destination"`
+	OrderDate       Date                `json:"order_date"`
+	ETA             Date                `json:"eta"`
+	Status          Status              `json:"status"`
+	FulfillmentType FulfillmentType     `json:"fulfillment_type"`
+	WarehouseName   *string             `json:"warehouse_name"`
+	Notes           string              `json:"notes"`
+	GrossWeightKg   *float64            `json:"gross_weight_kg"`
+	CBM             *float64            `json:"cbm"`
 }
 
-// Shipment is one row per Bill of Lading.
+// Shipment is one row per shipping container. Several containers usually
+// share one BolNumber.
 type Shipment struct {
 	ID uuid.UUID `json:"id"`
 	ShipmentInput
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	// PackageCount and PurchasedCount are computed from the container's
+	// packages: all packs, and those with a customer PO.
+	PackageCount   int64     `json:"package_count"`
+	PurchasedCount int64     `json:"purchased_count"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // ValidationError is a client mistake in a shipment payload (HTTP 400).
@@ -108,13 +110,15 @@ func IsValidationError(err error) bool {
 // database would refuse anyway — so the client gets a specific 400 instead
 // of a generic constraint error.
 func (in *ShipmentInput) Normalize() error {
+	in.ContainerNumber = normalizeContainerNumber(in.ContainerNumber)
 	in.BolNumber = strings.TrimSpace(in.BolNumber)
-	in.ItemProduct = strings.TrimSpace(in.ItemProduct)
 	in.Mill = strings.TrimSpace(in.Mill)
 	in.Destination = strings.TrimSpace(in.Destination)
-	in.CustomerPONumber = trimOptional(in.CustomerPONumber)
 	in.WarehouseName = trimOptional(in.WarehouseName)
 
+	if in.ContainerNumber == "" {
+		return invalid("container_number is required")
+	}
 	if in.BolNumber == "" {
 		return invalid("bol_number is required")
 	}
@@ -154,10 +158,21 @@ func (in *ShipmentInput) Normalize() error {
 		in.Price.Decimal = in.Price.Decimal.Round(2)
 	}
 
-	if in.TotalContainers != nil && *in.TotalContainers < 0 {
-		return invalid("total_containers must not be negative")
+	if in.GrossWeightKg != nil && *in.GrossWeightKg < 0 {
+		return invalid("gross_weight_kg must not be negative")
+	}
+	if in.CBM != nil && *in.CBM < 0 {
+		return invalid("cbm must not be negative")
 	}
 	return nil
+}
+
+// normalizeContainerNumber uppercases a container number and removes the
+// spaces documents often print inside it ("ABCU 123456 0"). The ISO 6346
+// check digit is not enforced here: ingestion flags it as a warning, and
+// the placeholder numbers from migration 0003 must stay editable.
+func normalizeContainerNumber(s string) string {
+	return strings.ToUpper(strings.ReplaceAll(s, " ", ""))
 }
 
 // trimOptional trims a nullable text field and turns blank into null.

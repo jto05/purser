@@ -15,10 +15,9 @@ import (
 // exportHeader is the CSV header row; csvRow must emit columns in the same
 // order.
 var exportHeader = []string{
-	"bol_number", "item_product", "mill", "price", "price_currency", "destination",
-	"order_date", "eta", "status", "client_purchased", "customer_po_number",
-	"fulfillment_type", "warehouse_name", "notes", "total_containers",
-	"total_gross_weight_kg", "total_cbm", "created_at", "updated_at",
+	"container_number", "bol_number", "mill", "price", "price_currency", "destination",
+	"order_date", "eta", "status", "fulfillment_type", "warehouse_name", "notes",
+	"gross_weight_kg", "cbm", "package_count", "purchased_count", "created_at", "updated_at",
 }
 
 // handleExportShipments streams the current filtered/sorted view as CSV. It
@@ -59,11 +58,11 @@ func csvRow(sh domain.Shipment) []string {
 		price = sh.Price.Decimal.StringFixed(2)
 	}
 	return []string{
-		sh.BolNumber, sh.ItemProduct, sh.Mill, price, sh.PriceCurrency, sh.Destination,
+		sh.ContainerNumber, sh.BolNumber, sh.Mill, price, sh.PriceCurrency, sh.Destination,
 		dateCell(sh.OrderDate), dateCell(sh.ETA), string(sh.Status),
-		strconv.FormatBool(sh.ClientPurchased), strCell(sh.CustomerPONumber),
 		string(sh.FulfillmentType), strCell(sh.WarehouseName), sh.Notes,
-		intCell(sh.TotalContainers), floatCell(sh.TotalGrossWeightKg), floatCell(sh.TotalCBM),
+		floatCell(sh.GrossWeightKg), floatCell(sh.CBM),
+		strconv.FormatInt(sh.PackageCount, 10), strconv.FormatInt(sh.PurchasedCount, 10),
 		sh.CreatedAt.UTC().Format(time.RFC3339), sh.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 }
@@ -82,14 +81,6 @@ func strCell(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// intCell formats *n in decimal, or "" when n is nil.
-func intCell(n *int) string {
-	if n == nil {
-		return ""
-	}
-	return strconv.Itoa(*n)
 }
 
 // floatCell formats *f with the fewest digits that round-trip exactly, or

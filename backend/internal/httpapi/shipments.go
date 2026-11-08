@@ -32,9 +32,11 @@ const (
 // send back an object it just GET'd without tripping DisallowUnknownFields.
 type shipmentRequest struct {
 	domain.ShipmentInput
-	ID        json.RawMessage `json:"id"`
-	CreatedAt json.RawMessage `json:"created_at"`
-	UpdatedAt json.RawMessage `json:"updated_at"`
+	ID             json.RawMessage `json:"id"`
+	PackageCount   json.RawMessage `json:"package_count"`
+	PurchasedCount json.RawMessage `json:"purchased_count"`
+	CreatedAt      json.RawMessage `json:"created_at"`
+	UpdatedAt      json.RawMessage `json:"updated_at"`
 }
 
 // parseListParams turns list/export query parameters into validated
@@ -132,7 +134,7 @@ func (s *Server) handleListShipments(w http.ResponseWriter, r *http.Request) {
 
 // handleCreateShipment serves POST /api/shipments. It validates the body,
 // inserts the shipment, and responds 201 with the new shipment, its ETag
-// and a Location header. A duplicate BoL number gets a 409.
+// and a Location header. A duplicate container number gets a 409.
 func (s *Server) handleCreateShipment(w http.ResponseWriter, r *http.Request) {
 	var req shipmentRequest
 	if err := decodeJSON(w, r, &req); err != nil {
