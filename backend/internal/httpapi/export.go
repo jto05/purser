@@ -1,3 +1,6 @@
+// CSV export of shipments (GET /api/shipments/export.csv) and the helpers
+// that format each column.
+
 package httpapi
 
 import (
@@ -9,6 +12,8 @@ import (
 	"transitlog/backend/internal/domain"
 )
 
+// exportHeader is the CSV header row; csvRow must emit columns in the same
+// order.
 var exportHeader = []string{
 	"bol_number", "item_product", "mill", "price", "price_currency", "destination",
 	"order_date", "eta", "status", "client_purchased", "customer_po_number",
@@ -46,6 +51,8 @@ func (s *Server) handleExportShipments(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// csvRow formats one shipment as a CSV record in exportHeader order.
+// Prices always show two decimals; timestamps are RFC 3339 in UTC.
 func csvRow(sh domain.Shipment) []string {
 	price := ""
 	if sh.Price.Valid {
@@ -61,6 +68,7 @@ func csvRow(sh domain.Shipment) []string {
 	}
 }
 
+// dateCell formats d as YYYY-MM-DD, or "" when it is null.
 func dateCell(d domain.Date) string {
 	if !d.Valid {
 		return ""
@@ -68,6 +76,7 @@ func dateCell(d domain.Date) string {
 	return d.Time.Format("2006-01-02")
 }
 
+// strCell returns *s, or "" when s is nil.
 func strCell(s *string) string {
 	if s == nil {
 		return ""
@@ -75,6 +84,7 @@ func strCell(s *string) string {
 	return *s
 }
 
+// intCell formats *n in decimal, or "" when n is nil.
 func intCell(n *int) string {
 	if n == nil {
 		return ""
@@ -82,6 +92,8 @@ func intCell(n *int) string {
 	return strconv.Itoa(*n)
 }
 
+// floatCell formats *f with the fewest digits that round-trip exactly, or
+// "" when f is nil.
 func floatCell(f *float64) string {
 	if f == nil {
 		return ""

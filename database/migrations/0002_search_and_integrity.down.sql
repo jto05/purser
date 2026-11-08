@@ -1,3 +1,6 @@
+-- Reverts 0002: removes the updated_at trigger and the warehouse_name
+-- check, and restores the original, narrower search index.
+
 DROP TRIGGER IF EXISTS shipments_set_updated_at ON shipments;
 DROP FUNCTION IF EXISTS set_updated_at();
 

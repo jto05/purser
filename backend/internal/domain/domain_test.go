@@ -1,3 +1,6 @@
+// Unit tests for Date's JSON handling and ShipmentInput.Normalize. They
+// need no database.
+
 package domain
 
 import (
@@ -7,6 +10,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// TestDateJSONRoundTrip checks that a date survives a JSON round trip, that
+// null and "" decode to a null Date, and that timestamps, US-style dates
+// and bare numbers are rejected.
 func TestDateJSONRoundTrip(t *testing.T) {
 	var d Date
 	if err := json.Unmarshal([]byte(`"2026-02-10"`), &d); err != nil {
@@ -32,6 +38,8 @@ func TestDateJSONRoundTrip(t *testing.T) {
 	}
 }
 
+// TestNormalizeDefaults checks that Normalize trims the BoL number and fills
+// in the default status, fulfillment type and (uppercased) currency.
 func TestNormalizeDefaults(t *testing.T) {
 	in := ShipmentInput{BolNumber: "  ABC123 ", PriceCurrency: "usd"}
 	if err := in.Normalize(); err != nil {
@@ -43,6 +51,8 @@ func TestNormalizeDefaults(t *testing.T) {
 	}
 }
 
+// TestNormalizeRejects checks that each invalid payload yields a
+// ValidationError, which the API turns into a 400.
 func TestNormalizeRejects(t *testing.T) {
 	blank := "   "
 	cases := map[string]ShipmentInput{
@@ -62,6 +72,8 @@ func TestNormalizeRejects(t *testing.T) {
 	}
 }
 
+// TestPriceKeepsExactDecimal checks that prices decode without float
+// rounding, from both JSON strings and JSON numbers.
 func TestPriceKeepsExactDecimal(t *testing.T) {
 	var in ShipmentInput
 	if err := json.Unmarshal([]byte(`{"bol_number":"X","price":"45000.10"}`), &in); err != nil {

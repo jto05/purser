@@ -1,5 +1,8 @@
 // Package store owns every SQL query the API runs. Handlers in httpapi only
 // parse, validate and encode; they never see SQL or pgx error types.
+//
+// This file holds the shipment queries: list, stream, get, create, update,
+// delete, and distinct values for typeahead.
 package store
 
 import (
@@ -22,6 +25,7 @@ const shipmentColumns = `id, bol_number, item_product, mill, price, price_curren
 	fulfillment_type, warehouse_name, notes, total_containers,
 	total_gross_weight_kg, total_cbm, created_at, updated_at`
 
+// scanShipment reads one row selected with shipmentColumns into a Shipment.
 func scanShipment(row pgx.Row) (domain.Shipment, error) {
 	var sh domain.Shipment
 	err := row.Scan(
@@ -44,10 +48,12 @@ func inputArgs(in domain.ShipmentInput) []any {
 	}
 }
 
+// Shipments runs the queries on the shipments table.
 type Shipments struct {
 	db *pgxpool.Pool
 }
 
+// NewShipments returns a Shipments that queries through db.
 func NewShipments(db *pgxpool.Pool) *Shipments {
 	return &Shipments{db: db}
 }
@@ -61,6 +67,8 @@ type ListResult struct {
 	PageSize int               `json:"page_size"`
 }
 
+// List returns one page of shipments matching p, plus the total number of
+// matches. An unknown sort key is a ValidationError.
 func (s *Shipments) List(ctx context.Context, p ListParams) (ListResult, error) {
 	listSQL, countSQL, args, err := buildListQuery(p)
 	if err != nil {
@@ -90,6 +98,8 @@ func (s *Shipments) Each(ctx context.Context, p ListParams, fn func(domain.Shipm
 	return s.each(ctx, listSQL, args, fn)
 }
 
+// each runs query and calls fn for every row, stopping at the first error
+// from fn or from the database.
 func (s *Shipments) each(ctx context.Context, query string, args []any, fn func(domain.Shipment) error) error {
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
@@ -114,6 +124,7 @@ func (s *Shipments) each(ctx context.Context, query string, args []any, fn func(
 	return nil
 }
 
+// Get returns the shipment with the given id, or ErrNotFound.
 func (s *Shipments) Get(ctx context.Context, id uuid.UUID) (domain.Shipment, error) {
 	sh, err := scanShipment(s.db.QueryRow(ctx,
 		`SELECT `+shipmentColumns+` FROM shipments WHERE id = $1`, id))
@@ -176,6 +187,9 @@ func (s *Shipments) Update(ctx context.Context, id uuid.UUID, in domain.Shipment
 	return sh, nil
 }
 
+// Delete removes the shipment with the given id, or returns ErrNotFound.
+// Its attachment rows are removed by ON DELETE CASCADE; the S3 objects
+// they point to are not.
 func (s *Shipments) Delete(ctx context.Context, id uuid.UUID) error {
 	cmd, err := s.db.Exec(ctx, `DELETE FROM shipments WHERE id = $1`, id)
 	if err != nil {

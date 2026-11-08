@@ -1,3 +1,6 @@
+// Integration test tying the Go search predicate to the database index.
+// Skipped unless TEST_DATABASE_URL is set.
+
 package store
 
 import (

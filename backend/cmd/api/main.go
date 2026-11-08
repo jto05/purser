@@ -1,3 +1,7 @@
+// Command api is the TransitLog HTTP server. It loads configuration from
+// the environment, connects to Postgres (and S3 when configured), serves
+// the JSON API defined in internal/httpapi, and shuts down gracefully on
+// SIGINT/SIGTERM.
 package main
 
 import (
@@ -17,6 +21,7 @@ import (
 	"transitlog/backend/internal/storage"
 )
 
+// main sets up JSON logging and exits with status 1 if run fails.
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
@@ -25,6 +30,8 @@ func main() {
 	}
 }
 
+// run wires up dependencies and serves HTTP until the process is signalled
+// or the listener fails. It returns nil after a clean shutdown.
 func run(log *slog.Logger) error {
 	// Cancelled on SIGINT/SIGTERM (Elastic Beanstalk sends SIGTERM on deploy),
 	// which triggers the graceful shutdown below.

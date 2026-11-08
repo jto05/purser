@@ -1,3 +1,7 @@
+// The dynamic part of the list, search and export query: allowlists of
+// sortable and filterable columns, ListParams, and the builder that turns
+// them into parameterized SQL.
+
 package store
 
 import (

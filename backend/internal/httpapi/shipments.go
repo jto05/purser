@@ -1,3 +1,7 @@
+// Handlers for the /api/shipments endpoints (list, create, get, replace,
+// patch, delete) and the /api/meta typeahead endpoints, plus the
+// query-parameter, ETag and If-Match parsing they share.
+
 package httpapi
 
 import (
@@ -16,6 +20,8 @@ import (
 	"transitlog/backend/internal/store"
 )
 
+// Page size used when page_size is omitted, and the largest a client may
+// request.
 const (
 	defaultPageSize = 50
 	maxPageSize     = 200
@@ -93,6 +99,8 @@ func parseListParams(q url.Values) (store.ListParams, error) {
 	return p, nil
 }
 
+// intParam parses the integer query parameter key. It returns def when the
+// parameter is absent and an error when it is not a number.
 func intParam(q url.Values, key string, def int) (int, error) {
 	v := q.Get(key)
 	if v == "" {
@@ -105,6 +113,9 @@ func intParam(q url.Values, key string, def int) (int, error) {
 	return n, nil
 }
 
+// handleListShipments serves GET /api/shipments: one page of shipments
+// matching the search, filter and sort parameters, in a
+// {items, total, page, page_size} envelope.
 func (s *Server) handleListShipments(w http.ResponseWriter, r *http.Request) {
 	p, err := parseListParams(r.URL.Query())
 	if err != nil {
@@ -119,6 +130,9 @@ func (s *Server) handleListShipments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// handleCreateShipment serves POST /api/shipments. It validates the body,
+// inserts the shipment, and responds 201 with the new shipment, its ETag
+// and a Location header. A duplicate BoL number gets a 409.
 func (s *Server) handleCreateShipment(w http.ResponseWriter, r *http.Request) {
 	var req shipmentRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -138,6 +152,8 @@ func (s *Server) handleCreateShipment(w http.ResponseWriter, r *http.Request) {
 	writeShipment(w, http.StatusCreated, sh)
 }
 
+// handleGetShipment serves GET /api/shipments/{id}: the shipment and its
+// ETag, or 404.
 func (s *Server) handleGetShipment(w http.ResponseWriter, r *http.Request) {
 	id, ok := shipmentID(w, r)
 	if !ok {
@@ -223,6 +239,8 @@ func (s *Server) handlePatchShipment(w http.ResponseWriter, r *http.Request) {
 	writeShipment(w, http.StatusOK, sh)
 }
 
+// handleDeleteShipment serves DELETE /api/shipments/{id}: 204 on success,
+// 404 if it did not exist.
 func (s *Server) handleDeleteShipment(w http.ResponseWriter, r *http.Request) {
 	id, ok := shipmentID(w, r)
 	if !ok {
@@ -248,6 +266,9 @@ func (s *Server) handleMetaDistinct(key string) http.HandlerFunc {
 	}
 }
 
+// shipmentID parses the {shipmentID} URL parameter. If it is not a valid
+// UUID it writes a 400 and returns false, and the caller should just
+// return.
 func shipmentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, err := uuid.Parse(chi.URLParam(r, "shipmentID"))
 	if err != nil {
@@ -263,6 +284,8 @@ func etag(sh domain.Shipment) string {
 	return `"` + strconv.FormatInt(sh.UpdatedAt.UnixMicro(), 10) + `"`
 }
 
+// writeShipment sends sh as JSON with its ETag header set, so the client
+// can send it back in a later If-Match.
 func writeShipment(w http.ResponseWriter, status int, sh domain.Shipment) {
 	w.Header().Set("ETag", etag(sh))
 	writeJSON(w, status, sh)

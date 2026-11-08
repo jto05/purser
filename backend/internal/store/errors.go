@@ -1,3 +1,6 @@
+// Errors the store returns to callers, and the translation of Postgres
+// constraint violations into them.
+
 package store
 
 import (

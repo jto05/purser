@@ -1,3 +1,6 @@
+// Helpers shared by all handlers: JSON encoding, size-capped JSON body
+// decoding, and mapping errors to HTTP status codes.
+
 package httpapi
 
 import (
@@ -16,12 +19,14 @@ import (
 // hundred bytes; anything near this is a mistake or abuse.
 const maxJSONBody = 1 << 20
 
+// writeJSON sends v as a JSON response with the given status code.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// writeError sends a JSON error body of the form {"error": msg}.
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -59,6 +64,8 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 	}
 }
 
+// serverError logs err with the request's ID, method and path, then sends a
+// generic 500 that reveals nothing about the cause.
 func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	s.log.ErrorContext(r.Context(), "request failed",
 		slog.String("request_id", middleware.GetReqID(r.Context())),

@@ -1,3 +1,6 @@
+-- Search and data-integrity fixes: a wider search index, a required
+-- warehouse_name for warehouse shipments, and an updated_at trigger.
+
 -- Widen free-text search to the fields people actually type (BoL number,
 -- mill, destination). The backend's search predicate must match this
 -- expression exactly, or Postgres can't use the index.

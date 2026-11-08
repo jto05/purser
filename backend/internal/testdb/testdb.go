@@ -72,6 +72,9 @@ func Truncate(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+// migrationFiles returns every *.up.sql in database/migrations in version
+// order. The directory is found relative to this source file, so tests
+// work no matter which directory they run from.
 func migrationFiles(t *testing.T) []string {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)

@@ -1,3 +1,9 @@
+// Package domain defines TransitLog's core types (Shipment, Attachment,
+// Date) and the validation rules a shipment must satisfy. It has no
+// database or HTTP dependencies, so both layers can share it.
+//
+// This file holds the shipment and attachment types and Normalize, the
+// single validation path for every create, replace and patch.
 package domain
 
 import (
@@ -22,6 +28,7 @@ const (
 	StatusDelivered   Status = "delivered"
 )
 
+// Valid reports whether s is one of the defined Status values.
 func (s Status) Valid() bool {
 	switch s {
 	case StatusOrdered, StatusInTransit, StatusArrivedPort, StatusDelivered:
@@ -41,6 +48,7 @@ const (
 	FulfillmentWarehouseStorage FulfillmentType = "warehouse_storage"
 )
 
+// Valid reports whether f is one of the defined FulfillmentType values.
 func (f FulfillmentType) Valid() bool {
 	switch f {
 	case FulfillmentClientPickup, FulfillmentWarehouseStorage:
@@ -84,8 +92,10 @@ type Shipment struct {
 // ValidationError is a client mistake in a shipment payload (HTTP 400).
 type ValidationError struct{ Msg string }
 
+// Error returns the client-facing validation message.
 func (e *ValidationError) Error() string { return e.Msg }
 
+// invalid is shorthand for a *ValidationError carrying msg.
 func invalid(msg string) error { return &ValidationError{Msg: msg} }
 
 // IsValidationError reports whether err is (or wraps) a ValidationError.

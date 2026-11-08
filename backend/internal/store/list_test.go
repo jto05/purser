@@ -1,3 +1,6 @@
+// Unit tests for the list query builder. They inspect the generated SQL
+// and need no database.
+
 package store
 
 import (
@@ -8,6 +11,8 @@ import (
 	"transitlog/backend/internal/domain"
 )
 
+// TestEscapeLike checks that %, _ and \ in search text are escaped so they
+// match literally.
 func TestEscapeLike(t *testing.T) {
 	cases := map[string]string{
 		"birch":   "birch",
@@ -22,6 +27,8 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
+// TestBuildListQueryDefaults checks the query for an empty request: no
+// WHERE, sorted by eta with ties broken by id, first page of 50.
 func TestBuildListQueryDefaults(t *testing.T) {
 	list, count, args, err := buildListQuery(ListParams{Page: 1, PageSize: 50})
 	if err != nil {
@@ -38,6 +45,8 @@ func TestBuildListQueryDefaults(t *testing.T) {
 	}
 }
 
+// TestBuildListQueryUnknownSort checks that a sort key outside the
+// allowlist is rejected rather than interpolated into SQL.
 func TestBuildListQueryUnknownSort(t *testing.T) {
 	_, _, _, err := buildListQuery(ListParams{Sort: "price; DROP TABLE shipments"})
 	if err == nil {
@@ -45,6 +54,10 @@ func TestBuildListQueryUnknownSort(t *testing.T) {
 	}
 }
 
+// TestBuildListQueryFiltersAreDeterministic checks that identical params
+// always yield identical SQL and args despite Go's random map order, and
+// that filters, search, date bounds, sort and paging land in the right
+// clauses.
 func TestBuildListQueryFiltersAreDeterministic(t *testing.T) {
 	p := ListParams{
 		Sort:  "price",
@@ -85,6 +98,8 @@ func TestBuildListQueryFiltersAreDeterministic(t *testing.T) {
 	}
 }
 
+// TestBuildListQueryNoLimitForExport checks that PageSize 0 (used by the
+// CSV export) produces no LIMIT.
 func TestBuildListQueryNoLimitForExport(t *testing.T) {
 	list, _, _, err := buildListQuery(ListParams{PageSize: 0})
 	if err != nil {

@@ -1,3 +1,6 @@
+// Integration tests for the HTTP API, run against a real Postgres schema
+// via internal/testdb. Skipped unless TEST_DATABASE_URL is set.
+
 package httpapi
 
 import (
@@ -15,12 +18,15 @@ import (
 	"transitlog/backend/internal/testdb"
 )
 
+// testAPI is a running test server plus helpers for sending it requests.
 type testAPI struct {
 	t    *testing.T
 	srv  *httptest.Server
 	pool *pgxpool.Pool
 }
 
+// newTestAPI starts the full router over an empty, freshly migrated
+// "httpapi_test" schema. The server is closed when the test ends.
 func newTestAPI(t *testing.T) *testAPI {
 	pool := testdb.New(t, "httpapi_test")
 	testdb.Truncate(t, pool)
@@ -29,6 +35,8 @@ func newTestAPI(t *testing.T) *testAPI {
 	return &testAPI{t: t, srv: srv, pool: pool}
 }
 
+// do sends a request to the test server and returns the response with its
+// body fully read. header is a list of alternating name/value pairs.
 func (a *testAPI) do(method, path, body string, header ...string) (*http.Response, []byte) {
 	a.t.Helper()
 	var rdr io.Reader
@@ -48,6 +56,8 @@ func (a *testAPI) do(method, path, body string, header ...string) (*http.Respons
 	return resp, b
 }
 
+// mustStatus stops the test if resp's status code is not want, printing
+// the body to help debugging.
 func (a *testAPI) mustStatus(resp *http.Response, body []byte, want int) {
 	a.t.Helper()
 	if resp.StatusCode != want {
@@ -56,6 +66,8 @@ func (a *testAPI) mustStatus(resp *http.Response, body []byte, want int) {
 	}
 }
 
+// create POSTs body as a new shipment, requires 201, and returns the
+// decoded response.
 func (a *testAPI) create(body string) map[string]any {
 	a.t.Helper()
 	resp, b := a.do("POST", "/api/shipments", body)
@@ -65,6 +77,8 @@ func (a *testAPI) create(body string) map[string]any {
 	return out
 }
 
+// list GETs /api/shipments with the raw query string, requires 200, and
+// returns the decoded envelope.
 func (a *testAPI) list(query string) store.ListResult {
 	a.t.Helper()
 	resp, b := a.do("GET", "/api/shipments?"+query, "")
@@ -76,6 +90,8 @@ func (a *testAPI) list(query string) store.ListResult {
 	return out
 }
 
+// bols returns the BoL numbers of res's items in order, for compact
+// comparisons.
 func bols(res store.ListResult) []string {
 	out := []string{}
 	for _, sh := range res.Items {
@@ -84,6 +100,7 @@ func bols(res store.ListResult) []string {
 	return out
 }
 
+// seedA and seedB are realistic shipments shared by several tests.
 const (
 	seedA = `{"bol_number":"BOL00000010900","item_product":"Birch Plywood","mill":"Example Mill A",
 		"price":"45000.00","destination":"Long Beach, CA","order_date":"2026-01-15","eta":"2026-02-10",
@@ -94,6 +111,9 @@ const (
 		"status":"ordered","client_purchased":true,"customer_po_number":"PO-2026-0042"}`
 )
 
+// TestShipmentCRUD walks one shipment through create, get, put, patch and
+// delete, checking the 409 (duplicate BoL), 400 (validation), 412 (stale
+// ETag) and 404 paths along the way.
 func TestShipmentCRUD(t *testing.T) {
 	a := newTestAPI(t)
 
@@ -159,6 +179,10 @@ func TestShipmentCRUD(t *testing.T) {
 	a.mustStatus(resp, b, http.StatusNotFound)
 }
 
+// TestListSearchFilterSort checks the list endpoint: default ordering (null
+// ETAs last), free-text search across every indexed field, LIKE escaping,
+// multi-value and case-insensitive filters, date ranges, pagination, and
+// 400s for bad parameters.
 func TestListSearchFilterSort(t *testing.T) {
 	a := newTestAPI(t)
 	a.create(seedA)
@@ -209,6 +233,8 @@ func TestListSearchFilterSort(t *testing.T) {
 	}
 }
 
+// TestExportCSV checks that the CSV export honours filters, sets a text/csv
+// content type, and prints prices with two decimals.
 func TestExportCSV(t *testing.T) {
 	a := newTestAPI(t)
 	a.create(seedA)
@@ -225,6 +251,9 @@ func TestExportCSV(t *testing.T) {
 	}
 }
 
+// TestDatabaseErrorIsNot404 checks that a database failure surfaces as a
+// 500 rather than a misleading 404, and that the underlying error text is
+// not leaked to the client.
 func TestDatabaseErrorIsNot404(t *testing.T) {
 	a := newTestAPI(t)
 	a.pool.Close()

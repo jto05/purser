@@ -1,3 +1,10 @@
+// Package httpapi is the HTTP layer of the API: routing, middleware,
+// request parsing, and JSON/CSV responses. Handlers validate input and
+// delegate all data access to internal/store; they never build SQL.
+//
+// This file holds the Server type, the route table, and the middleware
+// every request passes through (request IDs, logging, panic recovery,
+// timeout).
 package httpapi
 
 import (
@@ -13,6 +20,7 @@ import (
 	"transitlog/backend/internal/store"
 )
 
+// Server holds the dependencies shared by every handler.
 type Server struct {
 	db        *pgxpool.Pool
 	shipments *store.Shipments
@@ -20,6 +28,8 @@ type Server struct {
 	log       *slog.Logger
 }
 
+// NewServer builds a Server backed by db. files may be nil when S3 is not
+// configured; log receives request and error logs.
 func NewServer(db *pgxpool.Pool, files *storage.Store, log *slog.Logger) *Server {
 	return &Server{
 		db:        db,
@@ -29,6 +39,8 @@ func NewServer(db *pgxpool.Pool, files *storage.Store, log *slog.Logger) *Server
 	}
 }
 
+// Router returns the handler for the whole API: the middleware stack plus
+// every route under /healthz and /api.
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 
@@ -84,6 +96,8 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 	})
 }
 
+// handleHealthz answers the load balancer's health check: 200 "ok" if
+// Postgres responds to a ping, 503 otherwise.
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.Ping(r.Context()); err != nil {
 		http.Error(w, "database unreachable", http.StatusServiceUnavailable)
