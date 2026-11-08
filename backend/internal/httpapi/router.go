@@ -24,6 +24,7 @@ import (
 type Server struct {
 	db        *pgxpool.Pool
 	shipments *store.Shipments
+	packages  *store.Packages
 	files     *storage.Store
 	log       *slog.Logger
 }
@@ -34,6 +35,7 @@ func NewServer(db *pgxpool.Pool, files *storage.Store, log *slog.Logger) *Server
 	return &Server{
 		db:        db,
 		shipments: store.NewShipments(db),
+		packages:  store.NewPackages(db),
 		files:     files,
 		log:       log,
 	}
@@ -67,7 +69,15 @@ func (s *Server) Router() http.Handler {
 				r.Put("/", s.handleUpdateShipment)
 				r.Patch("/", s.handlePatchShipment)
 				r.Delete("/", s.handleDeleteShipment)
+				r.Get("/packages", s.handleListPackages)
+				r.Post("/packages", s.handleCreatePackages)
 			})
+		})
+
+		r.Route("/packages/{packageID}", func(r chi.Router) {
+			r.Get("/", s.handleGetPackage)
+			r.Put("/", s.handleUpdatePackage)
+			r.Delete("/", s.handleDeletePackage)
 		})
 
 		r.Get("/meta/mills", s.handleMetaDistinct("mill"))

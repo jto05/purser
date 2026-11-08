@@ -97,3 +97,27 @@ func TestPriceKeepsExactDecimal(t *testing.T) {
 		t.Errorf("price = %s", in.Price.Decimal)
 	}
 }
+
+// TestPackageNormalize checks trimming, blank-to-null for pack number and
+// PO, and rejection of non-positive quantity and measurements.
+func TestPackageNormalize(t *testing.T) {
+	blank, po := "  ", " PO-7 "
+	in := PackageInput{Quantity: 26, Grade: " B/BB ", PackNumber: &blank, CustomerPONumber: &po}
+	if err := in.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if in.Grade != "B/BB" || in.PackNumber != nil || in.CustomerPONumber == nil || *in.CustomerPONumber != "PO-7" {
+		t.Errorf("not normalized: %+v", in)
+	}
+
+	zero := 0.0
+	for name, bad := range map[string]PackageInput{
+		"no sheets":      {},
+		"zero thickness": {Quantity: 1, ThicknessMM: &zero},
+		"zero volume":    {Quantity: 1, VolumeM3: &zero},
+	} {
+		if err := bad.Normalize(); !IsValidationError(err) {
+			t.Errorf("%s: expected ValidationError, got %v", name, err)
+		}
+	}
+}
