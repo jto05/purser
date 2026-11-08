@@ -60,7 +60,12 @@ func run(log *slog.Logger) error {
 
 	var files *storage.Store
 	if cfg.S3Bucket != "" {
-		files, err = storage.NewStore(ctx, cfg.AWSRegion, cfg.S3Bucket)
+		files, err = storage.NewStore(ctx, storage.Options{
+			Region:         cfg.AWSRegion,
+			Bucket:         cfg.S3Bucket,
+			Endpoint:       cfg.S3Endpoint,
+			PublicEndpoint: cfg.S3PublicEndpoint,
+		})
 		if err != nil {
 			return err
 		}
