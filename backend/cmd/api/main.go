@@ -65,9 +65,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	var files *storage.Store
+	// Stays a nil interface (not a nil *storage.Store) without S3, so the
+	// document handlers can tell storage isn't configured.
+	var files httpapi.FileStore
 	if cfg.S3Bucket != "" {
-		files, err = storage.NewStore(ctx, storage.Options{
+		st, err := storage.NewStore(ctx, storage.Options{
 			Region:         cfg.AWSRegion,
 			Bucket:         cfg.S3Bucket,
 			Endpoint:       cfg.S3Endpoint,
@@ -76,8 +78,9 @@ func run(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		files = st
 	} else {
-		log.Warn("S3_BUCKET not set, attachment upload/download will fail")
+		log.Warn("S3_BUCKET not set: document upload, download and delete will answer 503")
 	}
 
 	srv := &http.Server{

@@ -26,7 +26,7 @@ internal/testdb                integration-test helper: fresh, migrated schema p
 
 ## Running locally
 
-Requires Go 1.26+, Docker (for local Postgres), and — only if you touch attachments — valid AWS credentials in your environment (`aws configure` or exported `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`).
+Requires Go 1.26+ and Docker (for local Postgres). Document upload/download also needs S3: the easiest is the local one from `make prod-up` (repo root), with `S3_BUCKET=transitlog S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey`.
 
 ```bash
 cp .env.example .env          # edit if your local Postgres/S3 differ from the defaults
@@ -50,12 +50,12 @@ All config is env vars, loaded in `internal/config/config.go` — nothing is har
 | `PORT` | no (default `8080`) | HTTP listen port |
 | `DATABASE_URL` | **yes** | Postgres connection string, e.g. `postgres://user:pass@host:5432/db?sslmode=disable` |
 | `AWS_REGION` | no (default `us-east-1`) | Region for the S3 client |
-| `S3_BUCKET` | no* | Bucket for shipment attachments. If unset, the server still starts but logs a warning — attachment endpoints will fail once they exist |
+| `S3_BUCKET` | no* | Bucket for uploaded documents. If unset, the server starts with a warning, and document upload, download and delete answer 503 |
 | `S3_ENDPOINT` | no | S3-compatible server for local production-like runs (e.g. `http://s3:8333`). Enables path-style URLs. Empty on AWS |
 | `S3_PUBLIC_ENDPOINT` | no | Address browsers use for presigned URLs when it differs from `S3_ENDPOINT` (e.g. `http://localhost:8333`). Empty on AWS |
 | `SESSION_SECRET` | no† | Reserved for the session-auth layer described in ARCHITECTURE.md §2 — not consumed by any code yet |
 
-\* Required once attachment upload/download is implemented. † Required once auth is implemented.
+\* Required for documents. † Required once auth is implemented.
 
 ## Data model
 
@@ -68,7 +68,7 @@ Defined by [`../database/migrations/`](../database/migrations/) — see [`../dat
   - `updated_at` is maintained by a DB trigger, not by the API
 - **`packages`** — one row per **physical pack** in a container (`ON DELETE CASCADE`). `customer_po_number` set means the pack is sold; there is no separate flag. `pack_number` is optional and unique within its container. See `internal/domain/package.go`.
 - Free-text search: `pg_trgm` GIN indexes on the container fields and on pack number + PO. `searchExpr` / `packageSearchExpr` (`internal/store/list.go`) must match them exactly; `TestSearchUsesTrigramIndex` fails if they drift
-- **`attachments`** — 1:N on shipments; stores only the S3 key + metadata, never file bytes
+- **`documents`** — one row per uploaded PDF: metadata + S3 key, never file bytes. `sha256` unique (re-uploads are deduplicated). Linked to containers many-to-many through **`document_shipments`**
 - **`users`** / **`sessions`** — created now so the schema doesn't need a breaking migration later, but nothing in `internal/httpapi` reads or writes them yet
 
 ## API reference
@@ -77,7 +77,7 @@ All request/response bodies are JSON. Dates are plain `"YYYY-MM-DD"` strings (no
 
 Request bodies are capped at 1 MB, and unknown fields are rejected with `400` so a typo like `bol_numbr` doesn't get silently dropped. The read-only `id`/`created_at`/`updated_at` fields are accepted and ignored, so you can PUT back an object you just fetched.
 
-**Error codes:** `400` validation/bad params · `404` no such shipment or pack · `409` duplicate `container_number`, or a `pack_number` already used in that container · `412` stale `If-Match` · `500` anything else (details are logged server-side, never returned).
+**Error codes:** `400` validation/bad params · `404` no such shipment, pack or document · `409` duplicate `container_number`, or a `pack_number` already used in that container · `412` stale `If-Match` · `500` anything else (details are logged server-side, never returned).
 
 ### Shipments
 
@@ -143,6 +143,27 @@ POST /api/shipments
 
 The 201 response is the shipment plus a `packages` array of everything created. Validation errors name the line, e.g. `packages[1]: quantity ...`.
 
+### Documents
+
+Uploaded PDFs (packing lists, BoLs, waybills), stored in S3 and linked to containers. Extraction is not built yet ([INGESTION.md](../docs/INGESTION.md)).
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/documents` | `multipart/form-data`: one PDF in `file` (max 20 MB, checked by content, not extension), plus optional repeated `shipment_id` fields to link it. **201** with the new document; **200** with the existing one if the same file (SHA-256) was uploaded before, which also adds the new links. `413` too large, `415` not a PDF, `404` unknown `shipment_id` (nothing is stored) |
+| `GET` | `/api/documents` | Newest first, `{items, total, page, page_size}`; `page`, `page_size` as for shipments |
+| `GET` | `/api/shipments/{id}/documents` | Documents linked to the container (array; 404 if the container doesn't exist) |
+| `GET` | `/api/documents/{id}` | One document |
+| `GET` | `/api/documents/{id}/download` | **302** to a presigned S3 URL valid for 5 minutes; S3 serves the PDF inline under its original filename. Works as a plain link or `<iframe src>` |
+| `PUT` | `/api/documents/{id}/shipments/{shipmentID}` | Link to a container. Idempotent, 204 |
+| `DELETE` | `/api/documents/{id}/shipments/{shipmentID}` | Unlink, 204; 404 if they weren't linked |
+| `DELETE` | `/api/documents/{id}` | Delete the document, its links and the stored file. 204 |
+
+Document fields (all read-only): `id`, `original_filename`, `content_type` (`application/pdf`), `size_bytes`, `sha256`, `uploaded_at`, `shipment_ids` (oldest link first). Deleting a container keeps its documents and removes only the links. Upload, download and delete answer `503` when `S3_BUCKET` isn't set.
+
+```bash
+curl -F file=@"PL ABCU1234560.pdf" -F shipment_id=<container id> http://localhost:8080/api/documents
+```
+
 ### Meta (typeahead endpoints)
 
 | Method | Path |
@@ -165,7 +186,6 @@ Each returns a JSON array of distinct non-empty values currently in `shipments` 
 
 This covers shipments CRUD, list/search and CSV export. Not yet built (see ARCHITECTURE.md §2/§7 Phase 1 for the full intended scope):
 
-- **Attachment endpoints** — `internal/storage/s3.go` has a working upload/delete/presigned-download wrapper, but no HTTP handlers wire it to `/api/shipments/{id}/attachments` yet
 - **Auth** — `users`/`sessions` tables exist; no `/api/auth/login`, `/api/auth/logout`, or session-checking middleware yet. The API is currently fully open — do not deploy it anywhere reachable before this lands
 - **Document ingestion** — designed in [`../docs/INGESTION.md`](../docs/INGESTION.md), not built
 
@@ -178,6 +198,7 @@ Migration 0003 changed the API. `frontend/src/App.tsx` needs these updates:
 - **409** now means a duplicate `container_number`; `bol_number` repeats across containers.
 - **Packs** have their own endpoints ([Packs](#packs)). Product, grade, size and customer PO live there. Sell packs with `POST /api/packages/assign-po`.
 - **Filter one BoL** with `?bol_number=`, and update its status/ETA with `PATCH /api/shipments?bol_number=`.
+- **Documents** (new): upload PDFs and show them on a container ([Documents](#documents)). Open one with a link to `/api/documents/{id}/download`.
 - Unchanged gaps from before: read the list envelope's `items`, treat `price` as a string, sort/page on the server, send `If-Match`.
 
 ## Testing

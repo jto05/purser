@@ -1,10 +1,11 @@
-// Package storage keeps shipment attachments (PDFs) in Amazon S3.
+// Package storage keeps uploaded documents (PDFs) in Amazon S3.
 package storage
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -12,7 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-// Store wraps S3 access for shipment attachments. Uploads are proxied
+// Store wraps S3 access for uploaded documents. Uploads are proxied
 // through the backend (validated here, not trusted from the client); only
 // downloads use presigned URLs so bytes flow browser<->S3 directly.
 type Store struct {
@@ -79,10 +80,12 @@ func withEndpoint(endpoint string) func(*s3.Options) {
 	}
 }
 
-// Key returns the canonical S3 object key for an attachment.
-// UUIDs only — the original filename is kept in Postgres, never in the key.
-func Key(shipmentID, attachmentID string) string {
-	return fmt.Sprintf("shipments/%s/%s.pdf", shipmentID, attachmentID)
+// DocumentKey returns the S3 object key for a document. It holds only the
+// document's UUID: the original filename is kept in Postgres, never in the
+// key. Documents aren't nested under a shipment, because one BoL covers
+// several containers.
+func DocumentKey(documentID string) string {
+	return fmt.Sprintf("documents/%s.pdf", documentID)
 }
 
 // Upload writes body to S3 under key with the given Content-Type, replacing
@@ -113,11 +116,16 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// PresignedDownloadURL returns a short-TTL GET URL for direct browser download.
-func (s *Store) PresignedDownloadURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+// PresignedDownloadURL returns a short-TTL GET URL for direct browser
+// download. S3 serves the file inline (so a PDF opens in the browser) under
+// filename, since the key itself is just a UUID.
+func (s *Store) PresignedDownloadURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
 	req, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
+		// FormatMediaType quotes the name, and switches to RFC 2231
+		// encoding (filename*=utf-8''...) for non-ASCII names.
+		ResponseContentDisposition: aws.String(mime.FormatMediaType("inline", map[string]string{"filename": filename})),
 	}, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return "", fmt.Errorf("presign %s: %w", key, err)
