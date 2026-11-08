@@ -1,0 +1,470 @@
+.shipments {
+  width: 100%;
+  padding: 40px 36px 56px;
+  box-sizing: border-box;
+  color: var(--shipment-text);
+  text-align: left;
+}
+
+.shipments-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.shipments-header h1 {
+  margin: 4px 0 0;
+  color: var(--shipment-heading);
+  font-size: 32px;
+  line-height: 1.15;
+}
+
+.shipments-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.theme-toggle {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--shipment-row);
+  color: var(--shipment-heading);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  border-color: var(--shipment-heading);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 2px;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--shipment-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.shipment-count {
+  padding-bottom: 4px;
+  color: var(--shipment-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.add-shipment-button {
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 1px solid var(--shipment-heading);
+  border-radius: 4px;
+  background: var(--shipment-heading);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.add-shipment-button:hover {
+  filter: brightness(1.12);
+}
+
+.shipment-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.shipment-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.shipment-table th {
+  padding: 14px 12px;
+  color: var(--shipment-column);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort-button:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 3px;
+}
+
+.sort-indicator {
+  color: var(--shipment-muted);
+  opacity: 0.55;
+}
+
+.sort-indicator.active {
+  color: var(--shipment-heading);
+  opacity: 1;
+}
+
+.shipment-table td {
+  padding: 15px 12px;
+  border-top: 1px solid var(--shipment-rule);
+  color: var(--shipment-text);
+  white-space: nowrap;
+}
+
+.shipment-table tbody tr {
+  background: var(--shipment-row);
+  transition: background-color 150ms ease;
+}
+
+.shipment-table tbody .shipment-row {
+  cursor: pointer;
+}
+
+.shipment-table tbody .shipment-row:focus-visible {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: -2px;
+}
+
+.shipment-table tbody .shipment-row:hover {
+  background: var(--shipment-hover);
+}
+
+.shipment-table tbody .shipment-row:hover td,
+.shipment-table tbody .shipment-row:hover .bol-number {
+  color: #fff;
+}
+
+.shipment-table .shipment-notes-row td {
+  padding: 0;
+  white-space: normal;
+}
+
+.shipment-notes-content {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
+  color: var(--shipment-text);
+}
+
+.shipment-notes-content strong {
+  color: var(--shipment-heading);
+  font-size: 12px;
+}
+
+.shipment-notes-content p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.shipment-extra-details {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.shipment-extra-details dt {
+  color: var(--shipment-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.shipment-extra-details dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.shipment-table .bol-number {
+  color: var(--shipment-heading);
+  font-weight: 700;
+}
+
+.shipment-actions {
+  text-align: right;
+}
+
+.edit-button,
+.cancel-button,
+.save-button,
+.dialog-close {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--shipment-row);
+  color: var(--shipment-heading);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.edit-button:hover,
+.cancel-button:hover {
+  border-color: var(--shipment-heading);
+}
+
+.shipment-table tbody .shipment-row:hover .edit-button {
+  border-color: #fff;
+  background: transparent;
+  color: #fff;
+}
+
+.edit-overlay {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 55%);
+}
+
+.edit-dialog {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-h);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.edit-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.edit-dialog-header h2 {
+  margin: 4px 0 0;
+  color: var(--shipment-heading);
+  font-size: 22px;
+}
+
+.dialog-close {
+  width: 36px;
+  padding: 0;
+  font-size: 23px;
+  line-height: 1;
+}
+
+.edit-form {
+  padding: 20px 24px 24px;
+}
+
+.edit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.edit-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--shipment-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.edit-fields input:not([type='checkbox']),
+.edit-fields select,
+.edit-fields textarea {
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 14px;
+}
+
+.edit-fields input:focus,
+.edit-fields select:focus,
+.edit-fields textarea:focus {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 1px;
+}
+
+.edit-fields .checkbox-field {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  min-height: 38px;
+  gap: 9px;
+  color: var(--text-h);
+  font-size: 14px;
+}
+
+.checkbox-field input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--shipment-heading);
+}
+
+.edit-fields .notes-field {
+  grid-column: 1 / -1;
+}
+
+.edit-fields textarea {
+  resize: vertical;
+}
+
+.form-error {
+  margin-top: 16px;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.edit-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.save-button {
+  border-color: var(--shipment-heading);
+  background: var(--shipment-heading);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.save-button:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.edit-button:disabled,
+.cancel-button:disabled,
+.save-button:disabled,
+.dialog-close:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.status {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-text);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.status-in_transit {
+  background: var(--status-transit-bg);
+  color: var(--status-transit-text);
+}
+
+.status-arrived_port {
+  background: var(--status-arrived-bg);
+  color: var(--status-arrived-text);
+}
+
+.status-delivered {
+  background: var(--status-delivered-bg);
+  color: var(--status-delivered-text);
+}
+
+.request-message {
+  padding: 28px 0;
+  color: var(--shipment-muted);
+  font-size: 14px;
+}
+
+@media (max-width: 700px) {
+  .shipments {
+    padding: 28px 18px 40px;
+  }
+
+  .shipments-header {
+    align-items: start;
+  }
+
+  .shipments-header-tools {
+    align-items: flex-end;
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+
+  .shipments-header h1 {
+    font-size: 28px;
+  }
+
+  .edit-overlay {
+    padding: 10px;
+  }
+
+  .edit-dialog {
+    max-height: calc(100vh - 20px);
+  }
+
+  .edit-dialog-header,
+  .edit-form {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .edit-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .edit-fields .notes-field {
+    grid-column: auto;
+  }
+}
