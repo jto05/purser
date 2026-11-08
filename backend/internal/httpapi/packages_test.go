@@ -200,3 +200,63 @@ func TestAssignPO(t *testing.T) {
 		}
 	}
 }
+
+// TestCreateShipmentWithPackages records a whole packing list in one
+// request, checks it rolls back completely when any pack fails, and that
+// packages are refused on replace/patch.
+func TestCreateShipmentWithPackages(t *testing.T) {
+	a := newTestAPI(t)
+
+	// A mixed container: three grouped lines plus two numbered packs.
+	resp, b := a.do("POST", "/api/shipments", `{"container_number":"XYZU1111118","bol_number":"BOL0000003",
+		"packages":[
+			{"thickness_mm":3,"width_mm":1525,"length_mm":1525,"quantity":130,"count":5},
+			{"thickness_mm":6,"width_mm":1525,"length_mm":1525,"quantity":65,"count":5},
+			{"thickness_mm":12,"width_mm":1525,"length_mm":1525,"quantity":33,"count":31},
+			{"pack_number":"N-1","quantity":26},
+			{"pack_number":"N-2","quantity":26,"customer_po_number":"PO-3001"}
+		]}`)
+	a.mustStatus(resp, b, http.StatusCreated)
+	if resp.Header.Get("ETag") == "" || resp.Header.Get("Location") == "" {
+		t.Error("missing ETag or Location")
+	}
+	var created struct {
+		ID             string           `json:"id"`
+		PackageCount   int              `json:"package_count"`
+		PurchasedCount int              `json:"purchased_count"`
+		Packages       []map[string]any `json:"packages"`
+	}
+	_ = json.Unmarshal(b, &created)
+	if created.PackageCount != 43 || created.PurchasedCount != 1 || len(created.Packages) != 43 {
+		t.Errorf("counts %d/%d, %d packs returned; want 43/1, 43",
+			created.PackageCount, created.PurchasedCount, len(created.Packages))
+	}
+
+	// A duplicate pack number in the last line: nothing is created, not
+	// even the container.
+	resp, b = a.do("POST", "/api/shipments", `{"container_number":"XYZU2222224","bol_number":"BOL0000003",
+		"packages":[{"quantity":10,"count":3},{"pack_number":"D","quantity":1},{"pack_number":"D","quantity":1}]}`)
+	a.mustStatus(resp, b, http.StatusConflict)
+	if got := a.list("q=XYZU2222224"); got.Total != 0 {
+		t.Errorf("failed create left a container behind: %v", containers(got))
+	}
+
+	// Validation errors name the offending line.
+	resp, b = a.do("POST", "/api/shipments", `{"container_number":"XYZU2222224","bol_number":"B",
+		"packages":[{"quantity":1},{"quantity":0}]}`)
+	a.mustStatus(resp, b, http.StatusBadRequest)
+	if !strings.Contains(string(b), "packages[1]") {
+		t.Errorf("error should name packages[1]: %s", b)
+	}
+
+	// An empty list is a valid packing list with no packs yet.
+	resp, b = a.do("POST", "/api/shipments", `{"container_number":"XYZU3333330","bol_number":"B","packages":[]}`)
+	a.mustStatus(resp, b, http.StatusCreated)
+
+	// Packages can't be sent on replace or patch.
+	for _, method := range []string{"PUT", "PATCH"} {
+		resp, b = a.do(method, "/api/shipments/"+created.ID,
+			`{"container_number":"XYZU1111118","bol_number":"BOL0000003","packages":[]}`)
+		a.mustStatus(resp, b, http.StatusBadRequest)
+	}
+}

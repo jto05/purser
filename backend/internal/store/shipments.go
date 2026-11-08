@@ -229,3 +229,53 @@ func (s *Shipments) DistinctValues(ctx context.Context, key string) ([]string, e
 	}
 	return values, nil
 }
+
+// PackLine is one line of a packing list: Count identical packs.
+type PackLine struct {
+	domain.PackageInput
+	Count int
+}
+
+// CreateWithPackages inserts a shipment and all of its packs in one
+// transaction, so a packing list is either recorded completely or not at
+// all. in and every line must already be Normalize()d. The returned
+// shipment's counts include the new packs.
+func (s *Shipments) CreateWithPackages(ctx context.Context, in domain.ShipmentInput, lines []PackLine) (domain.Shipment, []domain.Package, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
+
+	sh, err := scanShipment(tx.QueryRow(ctx, `
+		INSERT INTO shipments (
+			container_number, bol_number, mill, price, price_currency, destination,
+			order_date, eta, status, fulfillment_type, warehouse_name, notes,
+			gross_weight_kg, cbm
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		RETURNING `+shipmentColumns,
+		inputArgs(in)...,
+	))
+	if err != nil {
+		return domain.Shipment{}, nil, translate(err)
+	}
+
+	pkgs := []domain.Package{}
+	for _, line := range lines {
+		created, err := createPackages(ctx, tx, sh.ID, line.PackageInput, line.Count)
+		if err != nil {
+			return domain.Shipment{}, nil, err
+		}
+		pkgs = append(pkgs, created...)
+	}
+
+	// Re-read so package_count/purchased_count reflect the inserted packs.
+	sh, err = scanShipment(tx.QueryRow(ctx, `SELECT `+shipmentColumns+` FROM shipments WHERE id = $1`, sh.ID))
+	if err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("reload shipment: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("commit: %w", err)
+	}
+	return sh, pkgs, nil
+}
