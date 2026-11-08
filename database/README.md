@@ -29,7 +29,8 @@ These are the parts the API depends on most tightly — change with care:
 
 - `shipments` and `packages` column names/types (scanned positionally in `backend/internal/store/` — see ARCHITECTURE.md §5 for everything that must change with them)
 - `status` and `fulfillment_type` CHECK values (mirrored as Go enums in `backend/internal/domain/shipment.go`)
-- Constraint names `shipments_container_number_key`, `packages_shipment_id_pack_number_key`, `packages_shipment_id_fkey` — matched in `backend/internal/store/errors.go` to return 409/404
+- Constraint names `shipments_container_number_key`, `packages_shipment_id_pack_number_key`, `packages_shipment_id_fkey`, `document_shipments_shipment_id_fkey`, `document_shipments_document_id_fkey` — matched in `backend/internal/store/errors.go` to return 409/404
+- `documents.sha256` being unique — upload deduplication relies on `ON CONFLICT (sha256)`
 - `bol_number` is deliberately **not** unique (one BoL covers several containers)
 - `idx_shipments_search` and `idx_packages_search` — the free-text search expressions (mirrored verbatim as `searchExpr` / `packageSearchExpr` in `backend/internal/store/list.go`; `TestSearchUsesTrigramIndex` fails if they drift)
 - `shipments_set_updated_at` / `packages_set_updated_at` triggers — the backend relies on them to maintain `updated_at` (shipment ETags depend on it)
