@@ -152,7 +152,7 @@ make run &
 
 curl http://localhost:8080/healthz
 curl "http://localhost:8080/api/shipments?sort=eta&status=in_transit,ordered&q=birch"
-curl -o shipments.csv "http://localhost:8080/api/shipments/export.csv?mill=Example Mill A"
+curl -o shipments.csv "http://localhost:8080/api/shipments/export.csv?mill=example%20mill%20a"
 ```
 
-The two real sample BoLs in [`../docs/reference/`](../docs/reference/) (`BOL00000010900.pdf`, `BOL0000002.pdf`) are the canonical manual test fixtures — `make db-up` seeds both.
+`make db-up` seeds two sample shipments (made-up values) to test against by hand.

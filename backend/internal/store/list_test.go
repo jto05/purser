@@ -90,7 +90,7 @@ func TestBuildListQueryFiltersAreDeterministic(t *testing.T) {
 	if !strings.Contains(first, "ORDER BY price DESC NULLS LAST, id ASC LIMIT 10 OFFSET 20") {
 		t.Errorf("unexpected ORDER/LIMIT: %s", first)
 	}
-	if got := firstArgs[0]; !reflect.DeepEqual(got, []string{"Example Mill A"}) {
+	if got := firstArgs[0]; !reflect.DeepEqual(got, []string{"example mill a"}) {
 		t.Errorf("mill arg not lowercased: %v", got)
 	}
 	if got := firstArgs[2]; got != `%50\%%` {

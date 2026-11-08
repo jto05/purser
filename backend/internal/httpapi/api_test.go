@@ -102,7 +102,7 @@ func bols(res store.ListResult) []string {
 
 // seedA and seedB are realistic shipments shared by several tests.
 const (
-	seedA = `{"bol_number":"BOL00000010900","item_product":"Birch Plywood","mill":"Example Mill A",
+	seedA = `{"bol_number":"BOL0000001","item_product":"Birch Plywood","mill":"Example Mill A",
 		"price":"45000.00","destination":"Long Beach, CA","order_date":"2026-01-15","eta":"2026-02-10",
 		"status":"in_transit","fulfillment_type":"warehouse_storage","warehouse_name":"Warehouse A",
 		"notes":"4x40 HC containers, 50% deposit paid"}`
@@ -194,7 +194,7 @@ func TestListSearchFilterSort(t *testing.T) {
 		t.Errorf("envelope = total %d page %d size %d", res.Total, res.Page, res.PageSize)
 	}
 	// Default sort eta ASC, null ETAs last.
-	if got := bols(res); strings.Join(got, ",") != "BOL00000010900,BOL0000002,NODATE-1" {
+	if got := bols(res); strings.Join(got, ",") != "BOL0000001,BOL0000002,NODATE-1" {
 		t.Errorf("default order = %v", got)
 	}
 	if got := bols(a.list("sort=eta&dir=desc")); got[len(got)-1] != "NODATE-1" {
@@ -202,17 +202,17 @@ func TestListSearchFilterSort(t *testing.T) {
 	}
 
 	cases := map[string][]string{
-		"q=Example Mill B":                  {"BOL0000002"}, // mill is now searchable
-		"q=BOL0000001":                      {"BOL00000010900"}, // so is bol_number
+		"q=mill%20b":                      {"BOL0000002"}, // mill is now searchable
+		"q=BOL0000001":                    {"BOL0000001"}, // so is bol_number
 		"q=baltimore":                     {"BOL0000002"},
 		"q=PO-2026":                       {"BOL0000002"},
-		"q=50%25":                         {"BOL00000010900"}, // literal "50%", not a wildcard
+		"q=50%25":                         {"BOL0000001"}, // literal "50%", not a wildcard
 		"q=5_%25":                         {},
-		"status=ordered,in_transit":       {"BOL00000010900", "BOL0000002"},
+		"status=ordered,in_transit":       {"BOL0000001", "BOL0000002"},
 		"status=ordered&status=delivered": {"BOL0000002"},
-		"mill=Example Mill A":     {"BOL00000010900"}, // case-insensitive
+		"mill=example%20mill%20a":         {"BOL0000001"}, // case-insensitive
 		"eta_from=2026-02-15":             {"BOL0000002"},
-		"eta_to=2026-02-15":               {"BOL00000010900"},
+		"eta_to=2026-02-15":               {"BOL0000001"},
 		"order_date_from=2026-01-01&order_date_to=2026-01-10": {"BOL0000002"},
 	}
 	for q, want := range cases {

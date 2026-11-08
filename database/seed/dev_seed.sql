@@ -1,4 +1,4 @@
--- Dev-only sample data, taken from the two real BoLs in docs/reference/.
+-- Dev-only sample data (made-up values).
 -- Idempotent: safe to run repeatedly. Never run against production.
 
 INSERT INTO shipments (
@@ -8,7 +8,7 @@ INSERT INTO shipments (
     total_containers, total_gross_weight_kg, total_cbm
 ) VALUES
 (
-    'BOL00000010900', 'Birch Plywood', 'Example Mill A', 45000.00, 'USD', 'Long Beach, CA',
+    'BOL0000001', 'Birch Plywood', 'Example Mill A', 45000.00, 'USD', 'Long Beach, CA',
     '2026-01-15', '2026-02-10', 'in_transit', false, NULL,
     'warehouse_storage', 'Warehouse A', '4x40 HC containers, HTS 4412.33.0000',
     4, 105753.000, 149.184
