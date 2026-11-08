@@ -35,6 +35,8 @@ set -a && source .env && set +a
 make run                      # go run ./cmd/api — listens on :8080 (expects the schema to already exist)
 ```
 
+Production image: `docker build -t transitlog-api .` (distroless; `api healthcheck` backs the container health check). To run the whole stack like production, see `make prod-up` in ARCHITECTURE.md §6.1.
+
 Other Makefile targets: `make build` (binary to `bin/api`), `make test` (unit only), `make test-integration` (unit + integration against the local Docker Postgres), `make lint` (gofmt + go vet), `make db-down`.
 
 The server pings Postgres at startup and exits immediately if `DATABASE_URL` is wrong. It logs one JSON line per request (tagged with the request ID), and on SIGTERM/SIGINT it stops accepting connections and drains in-flight requests for up to 20s.
@@ -49,6 +51,8 @@ All config is env vars, loaded in `internal/config/config.go` — nothing is har
 | `DATABASE_URL` | **yes** | Postgres connection string, e.g. `postgres://user:pass@host:5432/db?sslmode=disable` |
 | `AWS_REGION` | no (default `us-east-1`) | Region for the S3 client |
 | `S3_BUCKET` | no* | Bucket for shipment attachments. If unset, the server still starts but logs a warning — attachment endpoints will fail once they exist |
+| `S3_ENDPOINT` | no | S3-compatible server for local production-like runs (e.g. `http://s3:8333`). Enables path-style URLs. Empty on AWS |
+| `S3_PUBLIC_ENDPOINT` | no | Address browsers use for presigned URLs when it differs from `S3_ENDPOINT` (e.g. `http://localhost:8333`). Empty on AWS |
 | `SESSION_SECRET` | no† | Reserved for the session-auth layer described in ARCHITECTURE.md §2 — not consumed by any code yet |
 
 \* Required once attachment upload/download is implemented. † Required once auth is implemented.

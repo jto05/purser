@@ -44,8 +44,10 @@ backend/
   internal/storage/   S3 upload/delete/presign
   internal/config/    env vars
   internal/testdb/    per-test isolated, migrated schema
-database/             migrations/, seed/, docker-compose.yml, Makefile
-frontend/             src/App.tsx
+database/             migrations/, seed/, docker-compose.yml (dev Postgres), Makefile
+frontend/             src/App.tsx; Dockerfile + Caddyfile for the production web image
+docker-compose*.yml   production-like stack (§6.1); Makefile has the prod-* targets
+deploy/local/         config for the local stand-ins (S3 credentials)
 docs/reference/       sample documents: local only, never committed (real client data)
 ```
 
@@ -186,6 +188,25 @@ CI:
 - `backend.yml` runs lint and all tests against Postgres 16.
 - `database.yml` runs `make check`.
 
+### 6.1 Production-like stack
+
+`make prod-up` (repo root) runs the production images with local stand-ins for the AWS services, at `https://localhost`:
+
+| Service | Image | On AWS |
+|---|---|---|
+| `web` | Caddy: TLS, the built SPA, `/api` → `api` | same image |
+| `api` | Go binary, distroless, non-root | same image |
+| `migrate` | golang-migrate, must succeed before `api` starts | deploy step |
+| `postgres` | Postgres 16 | RDS |
+| `s3` + `s3-init` | SeaweedFS (S3-compatible, real credentials) + bucket creation | S3 |
+
+- `docker-compose.yml` holds only what runs on AWS; `docker-compose.local.yml` adds the stand-ins. Config comes from `.env.prod`, created from `.env.prod.example` on first run. These are the same variables SSM will supply on AWS.
+- On AWS, `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` and the access keys stay empty: the SDK uses real S3 and the instance role.
+- Other targets: `prod-seed` (sample data), `prod-logs`, `prod-ps`, `prod-psql`, `prod-down`, and `prod-reset` (also deletes data and certificates).
+- Browsers warn about Caddy's local certificate. Trust it once with `docker compose -p transitlog-prod cp web:/data/caddy/pki/authorities/local/root.crt .`, then import `root.crt` into your OS or browser.
+- Not simulated: IAM, VPC and security groups, EB health and deploys, real DNS and certificates. Those need a real AWS staging environment.
+- Storage integration test against the stack: `TEST_S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey go test ./internal/storage/`.
+
 ## 7. Planned: document ingestion
 
 Goal: upload a packing list, BoL or waybill in any layout or language, get back the proposed container and pack rows, and have a person approve them. Some PDFs have no text layer, so there is no per-format parsing code.
@@ -224,7 +245,7 @@ Full client workflow and design: [`INGESTION.md`](INGESTION.md).
 
 Elastic Beanstalk single instance (Docker), with TLS on the instance, RDS Postgres provisioned separately from EB, and a private, versioned S3 bucket with presigned 5–15 min downloads. Secrets live in SSM Parameter Store and are read through a narrowly scoped IAM role. Costs about $30/month.
 
-Deploy by running migrations, then starting the new version.
+Deploy by running migrations, then starting the new version. The images and `docker-compose.yml` from §6.1 are what EB runs: push both images to ECR, point `docker-compose.yml` at the ECR tags, and run `migrate` as an EB pre-deploy hook.
 
 **Before launch:**
 - login is built
