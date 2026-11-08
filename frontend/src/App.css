@@ -177,6 +177,47 @@
   color: var(--shipment-text);
 }
 
+.shipment-packages {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.shipment-packages h3 {
+  margin: 4px 0 10px;
+  color: var(--shipment-heading);
+  font-size: 13px;
+}
+
+.package-table-wrap {
+  overflow-x: auto;
+}
+
+.package-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.package-table th,
+.package-table td {
+  padding: 8px 10px;
+  border-top: 1px solid var(--shipment-rule);
+  color: var(--shipment-text);
+  white-space: nowrap;
+}
+
+.package-table th {
+  color: var(--shipment-column);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.shipment-packages .package-error {
+  color: var(--shipment-text);
+  white-space: normal;
+}
+
 .shipment-notes-content strong {
   color: var(--shipment-heading);
   font-size: 12px;

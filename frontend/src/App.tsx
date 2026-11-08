@@ -23,9 +23,26 @@ type Shipment = {
   updated_at?: string
 }
 
+type ShipmentPackage = {
+  id: string
+  pack_number: string | null
+  product: string
+  grade: string
+  surface: string
+  width_mm: number | null
+  length_mm: number | null
+  thickness_mm: number | null
+  quantity: number
+  volume_m3: number | null
+  weight_kg: number | null
+  customer_po_number: string | null
+  purchased: boolean
+}
+
 type ShipmentSortKey = 'container_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
 type SortDirection = 'asc' | 'desc'
 type Theme = 'light' | 'dark'
+type PackageLoadStatus = 'loading' | 'loaded' | 'error'
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'container_number', label: 'Container number' },
@@ -93,6 +110,10 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
+  const [packagesByShipment, setPackagesByShipment] = useState<Record<string, ShipmentPackage[]>>({})
+  const [packageLoadStatus, setPackageLoadStatus] = useState<Record<string, PackageLoadStatus>>({})
+  const [packageErrors, setPackageErrors] = useState<Record<string, string>>({})
+  const [packageReload, setPackageReload] = useState(0)
   const [sortKey, setSortKey] = useState<ShipmentSortKey>('container_number')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
 
@@ -133,6 +154,38 @@ function App() {
     void loadShipments()
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (!expandedShipmentId || packagesByShipment[expandedShipmentId]) return
+
+    const controller = new AbortController()
+    const shipmentId = expandedShipmentId
+
+    async function loadPackages() {
+      try {
+        const response = await fetch(`/api/shipments/${shipmentId}/packages`, {
+          signal: controller.signal,
+        })
+        if (!response.ok) {
+          throw new Error(`Request failed (${response.status})`)
+        }
+        const packages: ShipmentPackage[] = await response.json()
+        setPackagesByShipment((current) => ({ ...current, [shipmentId]: packages }))
+        setPackageLoadStatus((current) => ({ ...current, [shipmentId]: 'loaded' }))
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPackageErrors((current) => ({
+            ...current,
+            [shipmentId]: err instanceof Error ? err.message : 'Unable to load packages',
+          }))
+          setPackageLoadStatus((current) => ({ ...current, [shipmentId]: 'error' }))
+        }
+      }
+    }
+
+    void loadPackages()
+    return () => controller.abort()
+  }, [expandedShipmentId, packageReload, packagesByShipment])
 
   function startEditing(shipment: Shipment) {
     setEditingShipment(shipment)
@@ -311,6 +364,8 @@ function App() {
               {sortedShipments.map((shipment) => {
                 const isExpanded = expandedShipmentId === shipment.id
                 const toggleNotes = () => setExpandedShipmentId(isExpanded ? null : shipment.id)
+                const packages = packagesByShipment[shipment.id]
+                const packageStatus = packageLoadStatus[shipment.id]
 
                 return (
                   <Fragment key={shipment.id}>
@@ -388,6 +443,68 @@ function App() {
                                 <dd>{shipment.cbm ?? '—'}</dd>
                               </div>
                             </dl>
+                            <section className="shipment-packages" aria-label={`Packages in ${shipment.container_number}`}>
+                              <h3>Packages</h3>
+                              {packageStatus === 'error' ? (
+                                <p className="package-error" role="alert">
+                                  Could not load packages: {packageErrors[shipment.id]}
+                                  {' '}
+                                  <button type="button" onClick={() => {
+                                    setPackageErrors((current) => {
+                                      const { [shipment.id]: _error, ...remaining } = current
+                                      return remaining
+                                    })
+                                    setPackageLoadStatus((current) => ({ ...current, [shipment.id]: 'loading' }))
+                                    setPackageReload((current) => current + 1)
+                                  }}>
+                                    Retry
+                                  </button>
+                                </p>
+                              ) : packages?.length ? (
+                                <div className="package-table-wrap">
+                                  <table className="package-table">
+                                    <thead>
+                                      <tr>
+                                        <th scope="col">Pack number</th>
+                                        <th scope="col">Product</th>
+                                        <th scope="col">Grade</th>
+                                        <th scope="col">Surface</th>
+                                        <th scope="col">Dimensions (mm)</th>
+                                        <th scope="col">Sheets</th>
+                                        <th scope="col">Volume (m³)</th>
+                                        <th scope="col">Weight (kg)</th>
+                                        <th scope="col">Customer PO</th>
+                                        <th scope="col">Purchased</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {packages.map((shipmentPackage) => (
+                                        <tr key={shipmentPackage.id}>
+                                          <td>{shipmentPackage.pack_number || '—'}</td>
+                                          <td>{shipmentPackage.product || '—'}</td>
+                                          <td>{shipmentPackage.grade || '—'}</td>
+                                          <td>{shipmentPackage.surface || '—'}</td>
+                                          <td>
+                                            {[shipmentPackage.thickness_mm, shipmentPackage.width_mm, shipmentPackage.length_mm]
+                                              .map((dimension) => dimension ?? '—')
+                                              .join(' × ')}
+                                          </td>
+                                          <td>{shipmentPackage.quantity}</td>
+                                          <td>{shipmentPackage.volume_m3 ?? '—'}</td>
+                                          <td>{shipmentPackage.weight_kg ?? '—'}</td>
+                                          <td>{shipmentPackage.customer_po_number || '—'}</td>
+                                          <td>{shipmentPackage.purchased ? 'Yes' : 'No'}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : (
+                                packages
+                                  ? <p>No packages recorded for this container.</p>
+                                  : <p role="status">Loading packages…</p>
+                              )}
+                            </section>
                           </div>
                         </td>
                       </tr>
