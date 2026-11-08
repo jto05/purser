@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -278,4 +279,40 @@ func (s *Shipments) CreateWithPackages(ctx context.Context, in domain.ShipmentIn
 		return domain.Shipment{}, nil, fmt.Errorf("commit: %w", err)
 	}
 	return sh, pkgs, nil
+}
+
+// BOLUpdate is a change applied to every container on one BoL. Nil fields
+// are left alone; SetETA with a zero ETA clears it.
+type BOLUpdate struct {
+	Status *domain.Status
+	SetETA bool
+	ETA    domain.Date
+}
+
+// UpdateByBOL applies u to every shipment with the given bol_number in one
+// statement and returns how many changed, or ErrNotFound if none match.
+func (s *Shipments) UpdateByBOL(ctx context.Context, bolNumber string, u BOLUpdate) (int64, error) {
+	// Fixed fragments only; values are always placeholders.
+	sets := []string{}
+	args := []any{bolNumber}
+	if u.Status != nil {
+		args = append(args, *u.Status)
+		sets = append(sets, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if u.SetETA {
+		args = append(args, u.ETA)
+		sets = append(sets, fmt.Sprintf("eta = $%d", len(args)))
+	}
+	if len(sets) == 0 {
+		return 0, &domain.ValidationError{Msg: "nothing to update"}
+	}
+	cmd, err := s.db.Exec(ctx,
+		"UPDATE shipments SET "+strings.Join(sets, ", ")+" WHERE bol_number = $1", args...)
+	if err != nil {
+		return 0, translate(err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return 0, ErrNotFound
+	}
+	return cmd.RowsAffected(), nil
 }

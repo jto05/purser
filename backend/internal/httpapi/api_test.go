@@ -282,3 +282,48 @@ func TestDatabaseErrorIsNot404(t *testing.T) {
 		t.Errorf("internal error details leaked to client: %s", b)
 	}
 }
+
+// TestPatchBOL updates status and ETA on every container of one BoL, and
+// checks that other BoLs are untouched and bad requests are rejected.
+func TestPatchBOL(t *testing.T) {
+	a := newTestAPI(t)
+	for _, c := range []string{"XYZU1111118", "XYZU2222224", "XYZU3333330"} {
+		a.create(`{"container_number":"` + c + `","bol_number":"BOL0000003","status":"ordered"}`)
+	}
+	a.create(seedB) // BOL0000002, untouched
+
+	resp, b := a.do("PATCH", "/api/shipments?bol_number=BOL0000003", `{"status":"in_transit","eta":"2026-03-01"}`)
+	a.mustStatus(resp, b, http.StatusOK)
+	if !strings.Contains(string(b), `"updated":3`) {
+		t.Errorf("body = %s, want updated 3", b)
+	}
+	res := a.list("bol_number=BOL0000003")
+	for _, sh := range res.Items {
+		if sh.Status != "in_transit" || !sh.ETA.Valid || sh.ETA.Time.Format("2006-01-02") != "2026-03-01" {
+			t.Errorf("%s not updated: %s %v", sh.ContainerNumber, sh.Status, sh.ETA)
+		}
+	}
+	if got := a.list("bol_number=BOL0000002").Items[0]; got.Status != "ordered" {
+		t.Errorf("other BoL changed: %s", got.Status)
+	}
+
+	// eta: null clears it; status is left alone when omitted.
+	resp, b = a.do("PATCH", "/api/shipments?bol_number=BOL0000003", `{"eta":null}`)
+	a.mustStatus(resp, b, http.StatusOK)
+	if sh := a.list("bol_number=BOL0000003").Items[0]; sh.ETA.Valid || sh.Status != "in_transit" {
+		t.Errorf("after clearing eta: %s %v", sh.Status, sh.ETA)
+	}
+
+	resp, b = a.do("PATCH", "/api/shipments?bol_number=NOPE", `{"status":"delivered"}`)
+	a.mustStatus(resp, b, http.StatusNotFound)
+	for _, c := range []struct{ query, body string }{
+		{"", `{"status":"delivered"}`},                               // no bol_number
+		{"?bol_number=BOL0000003", `{}`},                             // nothing to change
+		{"?bol_number=BOL0000003", `{"status":"lost"}`},              // bad status
+		{"?bol_number=BOL0000003", `{"eta":"03/01/2026"}`},           // bad date
+		{"?bol_number=BOL0000003", `{"mill":"only status and eta"}`}, // unknown field
+	} {
+		resp, b := a.do("PATCH", "/api/shipments"+c.query, c.body)
+		a.mustStatus(resp, b, http.StatusBadRequest)
+	}
+}

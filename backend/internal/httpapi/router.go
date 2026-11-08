@@ -63,6 +63,7 @@ func (s *Server) Router() http.Handler {
 		r.Route("/shipments", func(r chi.Router) {
 			r.Get("/", s.handleListShipments)
 			r.Post("/", s.handleCreateShipment)
+			r.Patch("/", s.handlePatchBOL)
 			r.Get("/export.csv", s.handleExportShipments)
 			r.Route("/{shipmentID}", func(r chi.Router) {
 				r.Get("/", s.handleGetShipment)

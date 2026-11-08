@@ -6,6 +6,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -375,4 +376,59 @@ func parseIfMatch(r *http.Request) (*time.Time, error) {
 	}
 	t := time.UnixMicro(micros)
 	return &t, nil
+}
+
+// bolPatchRequest is the body of PATCH /api/shipments?bol_number=X. Only
+// status and eta can change BoL-wide: they belong to the vessel booking,
+// so every container on it moves together. eta: null clears it.
+type bolPatchRequest struct {
+	Status *domain.Status  `json:"status"`
+	ETA    json.RawMessage `json:"eta"`
+}
+
+// handlePatchBOL serves PATCH /api/shipments?bol_number=X: updates status
+// and/or eta on every container of that BoL and responds {"updated": n},
+// or 404 if no container has that BoL.
+func (s *Server) handlePatchBOL(w http.ResponseWriter, r *http.Request) {
+	bol := strings.TrimSpace(r.URL.Query().Get("bol_number"))
+	if bol == "" {
+		writeError(w, http.StatusBadRequest, "bol_number query parameter is required")
+		return
+	}
+	var req bolPatchRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeStoreError(w, r, err)
+		return
+	}
+
+	var u store.BOLUpdate
+	if req.Status != nil {
+		if !req.Status.Valid() {
+			writeError(w, http.StatusBadRequest, "invalid status")
+			return
+		}
+		u.Status = req.Status
+	}
+	if req.ETA != nil {
+		if err := json.Unmarshal(req.ETA, &u.ETA); err != nil {
+			writeError(w, http.StatusBadRequest, "eta: "+err.Error())
+			return
+		}
+		u.SetETA = true
+	}
+	if u.Status == nil && !u.SetETA {
+		writeError(w, http.StatusBadRequest, "send status and/or eta")
+		return
+	}
+
+	n, err := s.shipments.UpdateByBOL(r.Context(), bol, u)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no shipments with that bol_number")
+		return
+	}
+	if err != nil {
+		s.writeStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"updated": n})
 }
