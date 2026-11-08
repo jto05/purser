@@ -1,175 +1,481 @@
-# TransitLog — Architecture & Project Spec
+# TransitLog Architecture
 
-## Context
+TransitLog tracks plywood shipments for an import business, built around the
+Bill of Lading (BoL). Each BoL becomes one searchable, sortable, editable
+shipment record, with the source PDF stored alongside it.
 
-Example Client (or a similarly structured import/shipping operation) needs a system to track products in transit, replacing manual tracking of Bill of Lading (BoL) data. A Software Requirements Spec (mostly an unfilled template, but with a concrete field list and one explicit functional requirement — sort/filter by field) plus two real sample ocean BoLs were reviewed to ground this plan in actual data shapes, not guesswork. The user wants a Go backend, React frontend, hosted on AWS with some form of file storage for the source PDFs, and asked explicitly about feasibility and constraints — so this plan is opinionated but names the trade-offs and alternatives considered, including a second, adversarial review pass that challenged the first draft's hosting and security choices before being finalized here.
+This document is for developers working on the code. It explains how the
+pieces are structured, how they connect, and which rules hold them together.
+Per-component docs go deeper:
 
-**Goal of this document:** a concrete, buildable v1 architecture plus a phased path beyond it — not final requirements sign-off. Several open questions (marked below) still need the user's answer before implementation starts.
-
----
-
-## 0. Project Setup (do this first, before any of the above)
-
-- **App name: TransitLog.**
-- Git repository lives in a directory named `transitlog` (renamed from the original `planning` working folder).
-- Commit conventions for this repo, per explicit user instruction:
-  - **Do not sign commits with AI attribution** (no `Co-Authored-By` / session-link trailer) — overrides the default attribution behavior for this repo.
-  - Use conventional commit prefixes: `feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`, etc.
-- First commit: scaffold only (README with the project name/one-line description, `.gitignore` for Go + Node, this plan's key decisions summarized or linked) — no application code yet, since none has been written.
-- **Local only for now** — `git init` and commit locally; no remote (GitHub/GitLab) push until the user asks for one.
+| Doc | Covers |
+|---|---|
+| [`backend/README.md`](../backend/README.md) | Running the API, configuration, full endpoint reference |
+| [`database/README.md`](../database/README.md) | Schema ownership, migration commands, rules for schema changes |
+| [`frontend/README.md`](../frontend/README.md) | Running and building the React app |
 
 ---
 
-## 1. Data Model (Postgres)
+## 1. Status at a glance
 
-Start flat; normalize additively once real usage justifies it.
-
-**`shipments`** (one row per BoL):
-- `id` uuid pk
-- `bol_number` text, unique, indexed
-- `item_product` text
-- `mill` text (free text v1 — see below)
-- `price` numeric(12,2), `price_currency` char(3) default `'USD'`
-- `destination` text
-- `order_date` date, `eta` date
-- `status` enum: `ordered`, `in_transit`, `arrived_port`, `delivered` — richer than the SRS's literal binary field, because "arrived but not picked up" is operationally distinct from "in transit." Flagged as a deliberate deviation, not an assumption — confirm with user it fits how they think about shipment state.
-- `client_purchased` boolean
-- `customer_po_number` text, nullable
-- `fulfillment_type` enum: `client_pickup`, `warehouse_storage` — **revised from the original `port_or_warehouse` enum** after the user confirmed the client operates **three separate warehouses**, so a two-value enum can't say *which* one. Free text v1 (like `mill`/`destination`), with a `GET /api/meta/warehouses` distinct-values endpoint for a typeahead.
-- `warehouse_name` text, nullable — set when `fulfillment_type = warehouse_storage`; null when the client picks up directly
-- `notes` text
-- `total_containers` int, `total_gross_weight_kg` numeric, `total_cbm` numeric — nullable aggregates, captures real BoL summary data without committing to a child table yet
-- `created_at`, `updated_at`
-
-**`attachments`** (1:N — the PDFs):
-- `id` uuid pk, `shipment_id` fk
-- `s3_key`, `original_filename`, `content_type`, `size_bytes`, `uploaded_at`
-
-**`sessions`** (auth, see §2):
-- `id` (random 256-bit token, stored hashed), `user_id`, `created_at`, `expires_at`, `last_seen_at`
-
-Indexes: unique `bol_number`; btree on `eta`, `order_date`, `status`; `pg_trgm` GIN index on `item_product`/`notes`/`customer_po_number` for free-text search (pg_trgm is explicitly supported on RDS Postgres — confirmed via AWS docs; **not** confirmed for Lightsail's managed Postgres, which matters for §4).
-
-**Deferred to Phase 2 — don't build speculatively:**
-- `containers` child table (container/seal number, per-container gross/tare/net weight, CBM) — real BoLs carry this, but the SRS doesn't ask for it. Add only once the user confirms they need per-container queries, not just the aggregate fields above.
-- `mills`/`destinations` as real lookup tables with FKs — v1 keeps them free text plus a `GET /api/meta/mills` distinct-values endpoint for a typeahead (catches drift without hard-enforcing it). Promote to managed pick-lists if free-text typos become a real filtering problem.
-
-PDFs are never stored as DB blobs — `attachments` only holds the S3 key + metadata.
+| Area | State |
+|---|---|
+| Postgres schema + migrations | **Built**: `shipments`, `attachments`, `users`, `sessions`; search index; integrity checks |
+| Shipments API (CRUD, list/search/filter/sort, PATCH, CSV export, typeahead) | **Built and tested** |
+| React UI (table, sort, create/edit form, theme toggle) | **Early**: talks to the API but predates the current list format (see §6.3) |
+| Attachment upload/download endpoints | Not built. Schema and S3 wrapper exist |
+| Login / sessions | Not built. Schema exists. **Do not deploy the API publicly until this lands.** |
+| PDF ingestion (email → extraction → review queue) | Designed, not built (see §10) |
+| AWS deployment | Not built (target design in §9) |
 
 ---
 
-## 2. Go Backend
+## 2. System overview
 
-- **Router: chi** — thin, `net/http`-compatible, solid middleware chain. Rejected gin/echo as unnecessary "magic" for a 3-table internal CRUD app; stdlib-only `http.ServeMux` (Go 1.22+) is a legitimate zero-dependency alternative if minimizing deps matters more than chi's sub-router/middleware ergonomics.
-- **DB access: pgx v5 + sqlc** for fixed-shape queries (get/insert/update/delete); **hand-rolled `WHERE`/`ORDER BY` construction for the list/filter/sort endpoint**, guarded by a `map[string]string` allowlist of API filter/sort keys → real column names — checked and re-confirmed as the right call after review: a query-builder library (squirrel/goqu) wouldn't reduce injection risk here, since identifiers (not values) are the actual risk surface and both approaches need the same allowlist. Values always go through pgx placeholders. Revisit only if the filter surface grows into complex boolean/join logic (e.g., after `containers` lands).
-- **Migrations:** golang-migrate, versioned SQL in `/database/migrations`, applied by the `migrate` CLI as an explicit deploy step — **not** embedded in or run by the API binary. This lets the schema be designed and reviewed independently of the Go/React code (see `database/README.md`).
-- **S3:** `aws-sdk-go-v2`, presigned `GetObject` for downloads; uploads proxied through the backend in v1 (small files, low volume — validates PDF-only + size limit server-side before `PutObject`; move to presigned direct-to-S3 uploads only if volume/size grows).
-- **Auth — decided, not left open: server-side opaque session token**, httpOnly/Secure/SameSite cookie, `sessions` row in Postgres, sliding 7-day idle expiration, revoked by row delete. JWT was explicitly rejected: no cross-service verification need exists (single monolith API), so JWT buys nothing and adds a revocation problem (refresh-token dance or a denylist that quietly reintroduces statefulness anyway). **The SRS is silent on auth, but shipping this fully open is not recommended** — mill pricing and customer PO data are business-sensitive; a session login is a few hours of work that closes a real exposure even for an "internal tool."
-
-**Project layout:**
 ```
-/cmd/api/main.go              — entrypoint, dependency wiring
-/internal/config              — env/config loading
-/internal/db/queries          — sqlc source + generated code
-/internal/http                — router, handlers, middleware (incl. session auth)
-/internal/storage             — S3 client wrapper, presign logic
-/internal/domain               — shared structs/enums
+                     ┌───────────────────────────── today ──────────────────────────────┐
+                     │                                                                   │
+  Browser ──HTTP──▶  │  frontend/ (Vite + React)  ──/api/*──▶  backend/ (Go API)  ──SQL──▶  Postgres
+                     │   dev: Vite proxies /api                 │                         (schema owned by
+                     │   to localhost:8080                      └──S3 SDK──▶ S3 bucket     database/)
+                     │                                             (PDFs; endpoints TBD)  │
+                     └───────────────────────────────────────────────────────────────────┘
+
+  planned: email ─▶ S3 inbox ─▶ extraction (Textract + Go parsers) ─▶ review queue ─▶ shipments
 ```
 
-**REST API surface:**
-- `GET /api/shipments?sort=eta&dir=asc&status=in_transit&mill=...&q=...&page=&page_size=`
-- `GET|POST|PUT|DELETE /api/shipments/{id}`
-- `POST /api/shipments/{id}/attachments` (multipart, proxied)
-- `GET /api/shipments/{id}/attachments/{attachment_id}/download-url` (presigned)
-- `DELETE /api/shipments/{id}/attachments/{attachment_id}`
-- `GET /api/meta/mills`, `GET /api/meta/destinations`, `GET /api/meta/warehouses`
-- `POST /api/auth/login`, `POST /api/auth/logout`
-- `GET /healthz`
+The repository holds three independently owned parts that meet at two
+contracts:
+
+- **database ↔ backend:** the Postgres schema. The backend queries tables
+  directly, with no ORM, so column names, types and some indexes are a public
+  interface (§6.1).
+- **backend ↔ frontend:** the JSON REST API under `/api` (§6.2).
 
 ---
 
-## 3. React Frontend
+## 3. Repository layout
 
-- **Vite + React + TypeScript.** No SSR/Next.js needed — internal SPA over a REST API.
-- **TanStack Query + TanStack Table (headless)** for server-driven sort/filter/pagination — deliberately not client-side filtering of a fetch-everything dataset, so it scales regardless of eventual data volume.
-- **react-admin** was considered as an accelerant (this app matches its CRUD-table-over-REST use case closely) — not the default pick, since hand-built React gives more control and a simpler mental model for a small team, but worth a second look if build speed matters more than that control.
-- **Layout:** single sortable/filterable table as the home view (the SRS's core explicit requirement), with a slide-over drawer for create/view/edit (Details / Attachments tabs) rather than separate routed pages.
-- **Filter bar:** dropdowns for status/mill/destination (from `/api/meta/*`), date-range pickers for order date/ETA, free-text search against the trigram index.
-- **Upload/download:** file picker → multipart POST to backend; download button hits the presigned-URL endpoint and opens it directly (bytes flow browser↔S3, not through the app server).
-- **Cheap high-value add for Phase 1.5:** CSV export of the current filtered/sorted view — trivial given the list endpoint already supports the same query params.
+```
+transitlog/
+├── backend/                 Go API (module "transitlog/backend")
+│   ├── cmd/api/main.go      entry point: config → DB pool → S3 → HTTP server → graceful shutdown
+│   ├── internal/
+│   │   ├── config/          environment-variable loading
+│   │   ├── domain/          core types + validation; no DB or HTTP imports
+│   │   ├── store/           every SQL query; Postgres error translation
+│   │   ├── httpapi/         router, middleware, handlers, JSON/CSV encoding
+│   │   ├── storage/         S3 wrapper (upload, delete, presigned download)
+│   │   └── testdb/          integration-test helper: isolated, migrated schema
+│   └── Makefile             run, build, test, test-integration, lint, db-up/down
+├── database/
+│   ├── migrations/          golang-migrate files NNNN_name.{up,down}.sql
+│   ├── seed/dev_seed.sql    dev-only sample rows (the reference BoLs)
+│   ├── docker-compose.yml   local Postgres 16 + one-shot migrate container
+│   └── Makefile             up, migrate-*, seed, reset, psql, check
+├── frontend/                Vite + React 19 + TypeScript SPA (src/App.tsx)
+├── docs/
+│   ├── ARCHITECTURE.md      this file
+│   └── reference/           sample BoLs used to derive the data model
+└── .github/workflows/       backend.yml (lint + tests), database.yml (migration round trip)
+```
 
----
-
-## 4. AWS Hosting
-
-**Recommendation for v1: AWS Elastic Beanstalk, single-instance mode (Docker platform), with a separately-provisioned RDS Postgres instance and a private S3 bucket.**
-
-Why this over the alternatives considered:
-- **Cost is identical to raw EC2+RDS** (EB itself is free — you pay standard EC2/RDS/S3 rates): roughly EC2 t4g.small ~$12 + RDS db.t4g.micro ~$14 + S3 (<$1) + Route53 ~$0.50 ≈ **$27-30/month**. (These per-unit rates were checked against current AWS pricing during planning; still worth a final glance at the live AWS pricing calculator before committing budget, since rates do shift.)
-- EB's setup wizard handles instance profile/security-group/reverse-proxy wiring that a self-described AWS newcomer would otherwise hand-roll — meaningfully de-risks the "how feasible is this" question.
-- **Forward-compatible:** using EB's Docker platform means the same container image lifts directly into ECS/Fargate later with no re-platforming, DNS cutover, or data migration — unlike Lightsail (below).
-- Known gotcha to avoid: **do not let EB provision/own RDS's lifecycle** — deleting/rebuilding the EB environment can delete an RDS instance it created. Provision RDS separately and point env vars at it.
-- Single-instance EB has no ALB, so TLS is still self-managed via Caddy or nginx+certbot on the instance (same as raw EC2) — the load-balanced EB tier adds real TLS/ACM handling but costs ~$20/month more.
-
-**Legitimate runner-up: AWS Lightsail (bundled instance + managed Postgres).** Cost-competitive (roughly $12 instance + $15 managed DB per public pricing pages, though the exact current tier/price for a 2GB-class instance couldn't be fully pinned down via search during this review — **verify directly on the Lightsail pricing page before budgeting**) and has a simpler console with less manual wiring than even EB. Deliberately not the default pick because: (a) it's a separate, simplified resource model from standard EC2/RDS/VPC — growing into Fargate/ECS later means migrating, not resizing; (b) **`pg_trgm` extension support on Lightsail's managed Postgres is not confirmed in AWS's public docs** (it's well-documented and confirmed for RDS) — since the search feature depends on this extension, verify it directly in a Lightsail trial database before choosing this path. Pick Lightsail instead if the user wants the single simplest mental model and doesn't care about a future migration path — a defensible choice, just not the default here.
-
-**Option B — Fargate + ALB + RDS + S3/CloudFront** (for later, once real uptime/scale needs justify it): Fargate compute ~$9 + ALB ~$18-22 + RDS ~$14 + S3/CloudFront ~$1-5 ≈ **$45-50/month**, plus materially more setup (task definitions, ECR, VPC networking, CloudFront+S3 static-site config). **App Runner** is a lighter-weight managed alternative but its cost is highly traffic-pattern-dependent (roughly $10-20/month if mostly idle with bursty traffic, up to ~$57/month if a small instance runs continuously active) — not quotable as one number without knowing real usage.
-
-**Networking/ops baseline regardless of which option is chosen:**
-- RDS in private subnets, no public accessibility.
-- **AWS Systems Manager Session Manager instead of open SSH** — removes the need for an open port 22 entirely.
-- RDS automated daily backups turned on immediately (or, for Lightsail, confirm the bundled 7-day PITR is active).
-- Secrets (DB credentials, etc.) in **SSM Parameter Store (SecureString)**, fetched via the instance's IAM role — not hardcoded or committed.
-- IAM instance role scoped narrowly to `s3:GetObject/PutObject/DeleteObject` on `arn:aws:s3:::<bucket>/shipments/*` — no static access keys, no broader grants.
+Every Go file opens with a package doc or a file header, and every function
+has a doc comment. `go doc ./internal/<pkg>` is a quick way to read a
+package's API.
 
 ---
 
-## 5. PDF Storage
+## 4. Data model
 
-- One private bucket per environment, Block Public Access fully on, default encryption, **versioning enabled** (these are business records — protects against accidental overwrite/delete).
-- Key naming: `shipments/{shipment_id}/{attachment_id}.pdf` — UUIDs only in the key; `original_filename` kept in Postgres for display.
-- No public read, ever. Backend issues short-TTL (5-15 min) presigned `GetObject` URLs for downloads. This is treated as non-negotiable given the pricing/business-sensitive content of these documents, not a nice-to-have.
+The schema lives in [`database/migrations/`](../database/migrations/).
 
----
+**`shipments`** has one row per BoL:
 
-## 6. Feasibility, Constraints, and Rough Timeline
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | `gen_random_uuid()` |
+| `bol_number` | text, **unique** | Required. Duplicates return 409 |
+| `item_product`, `mill`, `destination`, `notes` | text, `''` default | Free text. `mill`/`destination`/`warehouse_name` feed the typeahead endpoints |
+| `price` | numeric(12,2) | Exact decimal. Go: `decimal.NullDecimal`. JSON: string |
+| `price_currency` | char(3) | Defaults to `USD` |
+| `order_date`, `eta` | **date** | Not timestamps. Go: `domain.Date`. JSON: `"YYYY-MM-DD"` |
+| `status` | text + CHECK | `ordered` · `in_transit` · `arrived_port` · `delivered` |
+| `client_purchased` | bool | |
+| `customer_po_number` | text, nullable | |
+| `fulfillment_type` | text + CHECK | `client_pickup` · `warehouse_storage` |
+| `warehouse_name` | text, nullable | CHECK: required when `fulfillment_type = warehouse_storage` (the client has three warehouses) |
+| `total_containers`, `total_gross_weight_kg`, `total_cbm` | nullable | BoL summary totals. A per-container child table is deferred |
+| `created_at`, `updated_at` | timestamptz | `updated_at` is set by the `shipments_set_updated_at` trigger, never by the API |
 
-- Budget half a day to a day for initial AWS account hygiene: billing alerts, a dedicated IAM role (not root credentials), basic security-group review.
-- Domain/DNS: need a domain (Route53 or existing registrar); Caddy's automatic Let's Encrypt (or EB's own nginx+certbot setup) handles the cert with near-zero config once DNS is pointed.
-- **Single-instance EC2/EB is a conscious, accepted single point of failure at the compute layer** — RDS is separately managed and backed up regardless, and the EC2/EB instance itself should stay stateless and redeployable from a script in minutes. Revisit toward Option B if downtime tolerance changes.
-- Rough effort (order-of-magnitude, depends heavily on developer familiarity with Go/React/AWS):
-  - **MVP** (this plan's v1 scope): ~3-5 weeks part-time, or ~1.5-2 weeks full-time for an experienced developer.
-  - **Hardened version** (real roles, container-level data, OCR, CI, monitoring): another 4-8+ weeks depending on Phase 2/3 scope.
-- Pre-launch checklist: no public exposure on RDS/S3, security groups reviewed, no secrets in git history, HTTP→HTTPS redirect enforced, login gate exists even for v1.
+Indexes: unique `bol_number`; btree on `eta`, `order_date`, `status`; and
+`idx_shipments_search`, a `pg_trgm` GIN index over
+`bol_number || item_product || mill || destination || notes || customer_po_number`
+that backs free-text search (§5.4).
 
----
+**`attachments`** is 1:N with shipments (`ON DELETE CASCADE`). It stores the
+S3 key, original filename, content type and size, never file bytes. S3 keys
+are `shipments/{shipment_id}/{attachment_id}.pdf`, UUIDs only.
 
-## 7. Phased Rollout
+**`users` / `sessions`** exist for the planned login: opaque session tokens,
+stored hashed, with a sliding expiry. No code reads or writes them yet.
 
-**Phase 1 — MVP:** flat `shipments`+`attachments` schema; full CRUD + sort/filter/search/paginated list API; session-based login; React sortable/filterable table with create/edit drawer and attachment upload/download; EB single-instance + RDS + private S3 + SSM + Parameter Store. Explicitly out of scope: OCR, multi-role permissions, `containers` table, notifications, audit history.
-
-**Phase 2 (once real usage validates the above):** promote `mills`/`destinations` to reference tables + typeahead if free-text drift is a real problem; add `containers` child table if per-container detail matters operationally; CSV export; basic audit/changelog table; multi-user roles (viewer vs. editor); presigned direct-to-S3 uploads if volume grows.
-
-**Phase 3 (longer-term/stretch):** automated OCR/field extraction from uploaded BoLs (e.g., Textract or an LLM pipeline) with a human-review step before it populates the record — deserves its own design pass given varying carrier/mill document formats, not part of MVP; ETA-based notifications (email/Slack); SSO if the tool ever needs to serve the customs broker or clients directly; migrate to Fargate/App Runner if uptime/scale outgrows a single instance.
-
----
-
-## Decisions (resolved 2026-09-10)
-
-1. **Scale:** client runs **three warehouses**, shipment volume is meaningful ("a lot" — treat as low-thousands/year until a real number surfaces), but **concurrent users ≈ 2**. Confirms Elastic Beanstalk single-instance is comfortably sufficient — the constraint here is total data volume over time, not concurrency, and Postgres/S3 handle that fine at this scale.
-2. **OCR/auto-extraction:** user wants documents **uploaded and retrieved quickly** — interpreted as the core attach/download PDF flow needing to be fast and reliable, not automated field-extraction from the PDF. **Automated OCR stays Phase 3.** If this interpretation is wrong and near-term OCR is actually wanted, that changes v1 scope materially — flag it if so.
-3. **Container-level detail:** unresolved ("idk") — stays deferred to Phase 2 per the original default (aggregate fields only in v1).
-4. **Hosting choice:** not specified — proceeding with **Elastic Beanstalk** (single-instance, Docker platform), the plan's primary recommendation.
-5. **Domain/DNS:** a **new domain needs to be registered** — not blocking for local development; needed before the AWS deploy step.
-6. **Status model:** unresolved ("idk") — stays as the original 4-state enum (`ordered`/`in_transit`/`arrived_port`/`delivered`) per the original default judgment call.
-
-**Data model impact:** the three-warehouse detail changed the schema — see the revised `fulfillment_type`/`warehouse_name` fields in §1 above (was a single `port_or_warehouse` enum).
+Migrations are applied by the `migrate` CLI as an explicit step (locally
+`make db-up`; in production a deploy step before the new API starts). The
+API binary never runs migrations.
 
 ---
 
-## Verification Plan
+## 5. Backend
 
-Since this is greenfield with no code yet, "testing" at this stage means validating the plan itself before committing engineering time:
-1. Resolve the six open questions above with the user first — several (hosting choice, OCR timing, container-level detail) change what gets built in Phase 1.
-2. Before writing application code, do a small infra spike: stand up the chosen hosting option (EB or Lightsail) with a "hello world" Go binary + RDS connection + one S3 upload/download round-trip, to surface any AWS-specific friction (especially the unverified Lightsail `pg_trgm` question) before the real schema and API are built on top of it.
-3. Once Phase 1 is implemented, verify end-to-end against the two real sample BoLs already in hand (`BOL00000010900.pdf`, `BOL0000002.pdf`) — enter their data manually through the UI, attach the source PDF, and confirm sort/filter/search work correctly across every SRS-listed field.
+### 5.1 Layers and the dependency rule
+
+```
+cmd/api ──▶ httpapi ──▶ store ──▶ pgx ──▶ Postgres
+   │           │          │
+   │           └──────┬───┘
+   │                  ▼
+   │               domain          (imported by everyone; imports nothing internal)
+   ├──▶ config
+   └──▶ storage ──▶ AWS S3
+```
+
+| Package | Responsibility | Must not |
+|---|---|---|
+| `domain` | Types (`Shipment`, `ShipmentInput`, `Attachment`, `Date`, enums) and validation (`Normalize`) | Import pgx, net/http, or other internal packages |
+| `store` | All SQL. Translates Postgres errors into `ErrNotFound` / `ErrDuplicateBOL` / `ErrStale` / `ValidationError` | Know about HTTP |
+| `httpapi` | Parse requests → validate → call `store` → encode JSON/CSV. Maps errors to status codes | Contain SQL or inspect pgx error types |
+| `storage` | S3 object operations and presigned URLs | Touch the database |
+| `config` | Read environment variables | |
+| `cmd/api` | Wire everything together and own the process lifecycle | Hold business logic |
+
+This split keeps each part testable on its own. Validation rules can be
+unit-tested without a database, and query building without a server.
+Swapping the HTTP framework or the database driver only touches one package.
+
+### 5.2 Package tour
+
+**`domain/`**
+- `shipment.go`
+  - `ShipmentInput` holds the client-editable fields.
+  - `Shipment` embeds it and adds `ID`, `CreatedAt` and `UpdatedAt`.
+  - `Normalize()` is the **only** validation path. Create, PUT and PATCH all call it. It trims text, applies the defaults (status `ordered`, `client_pickup`, `USD`), enforces the warehouse rule, and checks that the price is non-negative, below 1e10 and rounded to cents. It also rejects negative container counts.
+  - `ValidationError` marks a client mistake, which the API returns as a 400.
+- `date.go`: `Date` is a nullable calendar date. It implements JSON marshalling (`"YYYY-MM-DD"`, with null or `""` meaning null) plus `sql.Scanner` / `driver.Valuer`. `ParseDate` parses query parameters.
+
+**`store/`**
+- `shipments.go`
+  - `shipmentColumns` and `scanShipment` are the single place the column order is written down. Every SELECT and RETURNING uses both.
+  - `Shipments` offers `List`, `Each` (streaming), `Get`, `Create`, `Update` (with an optional concurrency check), `Delete` and `DistinctValues`.
+- `list.go`
+  - `ListParams` is a validated list request.
+  - `sortableColumns` and `filterableColumns` are the allowlists.
+  - `buildWhere` / `buildListQuery` produce parameterized SQL plus a matching count query.
+  - `searchExpr` is the search expression and must match the index (§5.4).
+  - `escapeLike` makes `%` and `_` in search text match literally.
+- `errors.go`: sentinel errors, and `translate`, which maps SQLSTATE 23505/23514/23502 to domain errors.
+
+**`httpapi/`**
+- `router.go`: `Server` (its dependencies), `NewServer`, `Router()` (the middleware stack and route table), `requestLogger` and `/healthz`.
+- `shipments.go`
+  - The handlers for `/api/shipments` and `/api/meta/*`.
+  - `parseListParams` turns query strings into `ListParams`. It rejects bad parameters with a 400 rather than ignoring them.
+  - The ETag and `If-Match` helpers.
+  - `shipmentRequest` accepts and ignores `id`/`created_at`/`updated_at`, so a client can PUT back an object it just fetched.
+- `respond.go`
+  - `writeJSON` / `writeError`.
+  - `decodeJSON`: 1 MB cap, unknown fields rejected, trailing data rejected.
+  - `writeStoreError`: maps errors to status codes.
+  - `serverError`: logs the error, returns a generic 500.
+- `export.go`: streaming CSV export, with per-column formatters.
+
+**`storage/`**: `Store` wraps the S3 client: `Upload`, `Delete`,
+`PresignedDownloadURL` and `Key`. It's built at startup only when `S3_BUCKET`
+is set. Otherwise `Server.files` is nil.
+
+**`testdb/`**: `New(t, schema)` creates a fresh schema, puts it first on
+`search_path`, and applies every `*.up.sql`. `Truncate` clears the tables
+between tests.
+
+### 5.3 Request lifecycle
+
+Middleware runs in this order for every request (`router.go`):
+
+1. `middleware.RequestID` tags the request with an ID, used in every log line.
+2. `requestLogger` writes one JSON log line per request: method, path, status, bytes, duration.
+3. `middleware.Recoverer` turns a panic into a 500 instead of crashing the process.
+4. `middleware.Timeout(30s)` cancels the request context, which also cancels in-flight queries.
+
+As an example, here's what happens for `PATCH /api/shipments/{id}` with `If-Match: "1762500000000000"`:
+
+```
+handlePatchShipment
+ ├─ shipmentID()            parse the UUID from the path                     → 400 if invalid
+ ├─ parseIfMatch()          ETag → updated_at timestamp                      → 400 if malformed
+ ├─ store.Get()             load the current row                             → 404 if missing
+ ├─ decodeJSON(&req)        decode the body *over* the current values (merge-patch:
+ │                          absent fields keep their value, explicit null clears)
+ ├─ req.Normalize()         same validation as create/PUT                    → 400
+ ├─ store.Update(id, in, ifMatch)
+ │     UPDATE … WHERE id=$18 AND ($19 IS NULL OR updated_at=$19) RETURNING …
+ │     no row → Get() to tell "changed by someone else" (ErrStale → 412)
+ │              from "deleted" (ErrNotFound → 404)
+ │     constraint violation → translate() → ErrDuplicateBOL (409) / ValidationError (400)
+ └─ writeShipment()         200 + JSON body + new ETag
+```
+
+Every handler follows the same pattern: parse, validate, store call, then
+either `writeShipment`/`writeJSON` on success or `writeStoreError` on
+failure. A new endpoint should follow it too.
+
+### 5.4 Key mechanisms
+
+**Error mapping.** Errors travel up as typed values and turn into a status
+code in exactly one place, `writeStoreError`:
+
+| Error | Raised by | HTTP |
+|---|---|---|
+| `domain.ValidationError` | `Normalize`, `decodeJSON`, `translate` (CHECK / NOT NULL) | 400 |
+| `store.ErrNotFound` | `Get`, `Update`, `Delete` | 404 |
+| `store.ErrDuplicateBOL` | `translate` (unique `bol_number`) | 409 |
+| `store.ErrStale` | `Update` with a stale `If-Match` | 412 |
+| anything else | driver, network, bugs | 500. Logged with the request ID; the client sees only `"internal server error"` |
+
+Malformed query parameters (`parseListParams`, `parseIfMatch`, `shipmentID`)
+are rejected with a 400 directly in the handler.
+
+**List, search and SQL safety.** User input reaches SQL only as bound
+`$n` parameters. Identifiers (sort and filter columns) come only from the
+allowlists in `list.go`, so an unknown `sort` is a 400, never interpolated
+into the query. Filter keys are applied in sorted order, so the same request
+always produces the same SQL. Free-text columns (`mill`, `destination`,
+`warehouse_name`) filter case-insensitively; enum columns compare exactly.
+Results are ordered by `<sort col> <dir> NULLS LAST, id ASC`. The `id`
+tiebreaker keeps pages stable when many rows share an ETA. The list response
+is `{items, total, page, page_size}` (default 50, max 200).
+
+**The search index contract.** Postgres uses `idx_shipments_search` only when
+the query's expression is *textually identical* to the index expression.
+`store.searchExpr` mirrors the migration, and `TestSearchUsesTrigramIndex`
+runs `EXPLAIN` with seq scans disabled, failing if the index stops being
+used. To change which fields are searchable, you need **both** a new
+migration and an update to `searchExpr`.
+
+**Optimistic concurrency.** A shipment's ETag is `"<updated_at in Unix
+microseconds>"`. Postgres stores microseconds, so it round-trips exactly.
+PUT and PATCH accept `If-Match`; a mismatch returns 412. PATCH guards its own
+read-modify-write with the `updated_at` it just read, even without
+`If-Match`, so two concurrent patches can't silently overwrite each other.
+This only works because the database trigger bumps `updated_at` on every
+update.
+
+**CSV export.** `GET /api/shipments/export.csv` accepts the same filters as
+the list endpoint, ignores pagination, and streams rows through `store.Each`,
+so memory use stays flat however large the export. Once the first byte is
+sent, errors can only be logged, and the client receives a truncated file.
+
+**Startup and shutdown (`cmd/api`).** Startup runs in this order:
+1. `config.Load` (requires `DATABASE_URL`).
+2. Create the pgx pool, then ping it within 10 s, so a bad URL fails at boot.
+3. Set up S3 (optional).
+4. Start `http.Server` with timeouts: 5 s for read headers, 60 s for read and write, 120 s idle.
+
+SIGINT or SIGTERM (which Elastic Beanstalk sends on deploy) triggers
+`Shutdown` with a 20 s drain.
+
+### 5.5 API surface
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/healthz` | 200 if Postgres answers a ping, else 503 |
+| GET | `/api/shipments` | List: `q`, `status`, `fulfillment_type`, `mill`, `destination`, `warehouse_name` (repeat or comma-separate for OR), `eta_from/to`, `order_date_from/to`, `sort`, `dir`, `page`, `page_size` |
+| POST | `/api/shipments` | Create → 201 + `Location` + `ETag` |
+| GET | `/api/shipments/export.csv` | CSV of the filtered view |
+| GET / PUT / PATCH / DELETE | `/api/shipments/{id}` | Read / full replace / merge-patch / delete |
+| GET | `/api/meta/{mills,destinations,warehouses}` | Up to 100 distinct values, for typeahead |
+
+Request and response details are in
+[`backend/README.md`](../backend/README.md#api-reference). Routes accept an
+optional trailing slash.
+
+---
+
+## 6. Integration contracts
+
+These are the places where a change on one side silently breaks the other.
+Check this list when you touch any of them.
+
+### 6.1 Database ↔ backend
+
+| If you change… | …you must also change |
+|---|---|
+| A `shipments` column (add / rename / type) | `shipmentColumns`, `scanShipment` and `inputArgs` in `store/shipments.go`, the `INSERT`/`UPDATE` statements, `domain.ShipmentInput`, and `exportHeader`/`csvRow` in `httpapi/export.go` |
+| `status` / `fulfillment_type` CHECK values | The `Status` / `FulfillmentType` constants and `Valid()` in `domain/shipment.go` |
+| `idx_shipments_search` | `searchExpr` in `store/list.go` (the test enforces this) |
+| The `bol_number` unique constraint name | `translate` in `store/errors.go`, which matches `shipments_bol_number_key` |
+| The `updated_at` trigger | Optimistic concurrency depends on it. Don't remove it |
+| `order_date` / `eta` types | `domain.Date` assumes `date`, not `timestamptz` |
+| Sortable / filterable / distinct columns | The allowlists in `store/list.go` and `distinctColumns` in `store/shipments.go` |
+
+Schema changes follow the rules in
+[`database/README.md`](../database/README.md#rules-for-schema-changes): never
+edit a merged migration, always write a working `.down.sql`, and roll out
+breaking changes in two steps.
+
+### 6.2 Backend ↔ frontend (JSON)
+
+- **List response** is an envelope, `{items: Shipment[], total, page, page_size}`, not a bare array.
+- **`price`** comes back as a JSON **string** holding an exact decimal (`"45000.1"`). Requests may send a string or a number. Parse it for display, but don't do arithmetic on it as a float.
+- **Dates** are `"YYYY-MM-DD"` or `null`. **Timestamps** are RFC 3339.
+- **Unknown fields are rejected** (400), so the request type must match `ShipmentInput` exactly. `id`, `created_at` and `updated_at` are tolerated and ignored.
+- **Errors** always come back as `{"error": "<message>"}`, and the message is safe to show to users.
+- **Concurrency:** read the `ETag` response header and send it back as `If-Match` on PUT/PATCH. On 412, reload and ask the user to retry.
+- **Sorting, filtering and paging belong on the server.** Pass them as query parameters rather than fetching everything.
+
+In development, Vite proxies `/api` to `http://localhost:8080`
+(`frontend/vite.config.ts`), so the browser sees one origin and no CORS
+setup is needed. In production the plan is to serve the built SPA and the
+API from the same origin as well.
+
+### 6.3 Known gaps on the frontend side
+
+`frontend/src/App.tsx` was written against an earlier API and doesn't match
+§6.2 yet:
+
+1. `GET /api/shipments/` is read as `Shipment[]`. With the envelope, it needs to read `data.items`; until then the table fails to load.
+2. Sorting happens client-side, over the first page only (50 rows by default). It should pass `sort`/`dir`/`page` to the API.
+3. `price` is typed as `number`, but the API returns a string.
+4. PUT doesn't send `If-Match`, so concurrent edits fall back to last-write-wins.
+
+---
+
+## 7. Testing and CI
+
+| Layer | Where | Needs a DB |
+|---|---|---|
+| Validation, `Date` JSON | `internal/domain/domain_test.go` | no |
+| Query builder (SQL text, args, escaping, determinism) | `internal/store/list_test.go` | no |
+| Search uses the trigram index | `internal/store/index_test.go` | yes |
+| Full HTTP API (CRUD, 400/404/409/412/500, search/filter/sort/paging, CSV) | `internal/httpapi/api_test.go` | yes |
+
+Database-backed tests are skipped unless `TEST_DATABASE_URL` is set. Each
+test package uses its own schema (`httpapi_test`, `store_test`), created and
+migrated by `testdb.New`, so the tests are safe to point at a dev database
+and can run in parallel.
+
+```bash
+cd backend
+make lint               # gofmt + go vet
+make test               # unit tests only
+make test-integration   # starts local Postgres, runs everything
+cd ../database && make check   # migrations: up → down all → up → seed
+```
+
+CI runs on GitHub Actions:
+- **`backend.yml`** runs `make lint` and the full test suite against a Postgres 16 service container. It triggers on changes to `backend/**` or `database/migrations/**`.
+- **`database.yml`** runs `make check`. It triggers on changes to `database/**`.
+
+---
+
+## 8. Local development
+
+```bash
+# 1. Database (Docker): start Postgres, apply migrations, load seed data
+cd backend && make db-up
+
+# 2. API on :8080
+cp .env.example .env && set -a && source .env && set +a
+make run
+
+# 3. Frontend on :5173 (proxies /api to :8080)
+cd ../frontend && npm install && npm run dev
+```
+
+Local connection string:
+`postgres://transitlog:transitlog@localhost:5432/transitlog?sslmode=disable`.
+`make -C database reset` wipes the database and reseeds it.
+
+---
+
+## 9. Hosting and storage (target design)
+
+Not deployed yet. These are the decisions already made:
+
+- **Compute:** AWS Elastic Beanstalk, single instance, Docker platform. It costs the same as raw EC2, handles the instance and proxy wiring, and the same image moves to ECS/Fargate later. TLS is handled on the instance (Caddy or nginx with certbot), since single-instance mode has no load balancer.
+- **Database:** RDS Postgres (`pg_trgm` is supported), provisioned **separately** from EB so that rebuilding the environment can't delete it. Private subnets only, automated backups on.
+- **Files:** one private S3 bucket per environment, with Block Public Access, default encryption and versioning on. Downloads use short-lived (5–15 min) presigned GET URLs. Uploads are proxied through the API so it can enforce PDF-only and a size limit.
+- **Secrets and access:** SSM Parameter Store (SecureString), read through the instance's IAM role. The role is scoped to `s3:GetObject/PutObject/DeleteObject` on `arn:aws:s3:::<bucket>/shipments/*`. No static keys. Session Manager instead of SSH.
+- **Cost:** roughly $27–30/month (EC2 t4g.small, RDS db.t4g.micro, S3, Route 53).
+- **Deploy order:** run migrations against RDS → start the new API version. EB sends SIGTERM to the old version, and the API drains in-flight requests (§5.4).
+
+Pre-launch checklist: login implemented, nothing in RDS or S3 publicly
+reachable, HTTPS enforced, no secrets in git history.
+
+---
+
+## 10. Roadmap
+
+**Next (Phase 1 completion)**
+1. **Attachment endpoints:**
+   - `POST /api/shipments/{id}/attachments` (multipart, PDF-only, size-capped, through `storage.Store.Upload`)
+   - `GET …/attachments/{aid}/download-url` (presigned)
+   - `DELETE …/attachments/{aid}`
+   - Shipment deletion should also remove the S3 objects. Today the cascade removes only the rows.
+2. **Login:** opaque session cookie (httpOnly, Secure, SameSite), backed by the `sessions` table, with a sliding 7-day expiry, revoked by deleting the row. The routes are `POST /api/auth/login` and `/logout`, plus middleware guarding `/api`. JWT was rejected: there's a single API, so it adds a revocation problem for no benefit.
+3. **Frontend:** fix the gaps in §6.3, then add server-driven filters, attachments and login.
+
+**PDF ingestion (the automation goal).** BoLs arrive by email in many
+issuer-specific layouts, so the design avoids per-format code:
+
+```
+email (SES) ─▶ S3 inbox ─▶ extractor ─▶ normalize + validate ─▶ review queue ─▶ shipments
+                            │                                     (human approves / fixes
+                            └─ Textract AnalyzeDocument            low-confidence fields)
+                               (QUERIES) + Go parsers for
+                               containers, dates, PO numbers
+```
+
+- **Pluggable extractor:** the extractor sits behind an internal `extract` interface, so Textract (~$15–23 per 1,000 documents) can be swapped for an LLM later.
+- **Our own checks on top of extraction:**
+  - Validating container numbers with the ISO 6346 check digit.
+  - Recomputing totals rather than trusting the printed ones. One sample BoL prints the wrong gross weight.
+  - Normalizing look-alike characters, such as a Cyrillic "РО" before PO numbers.
+  - Telling house BoLs from master BoLs.
+- **Approval first:** nothing reaches `shipments` without approval until accuracy is proven.
+- **Still to do:** a one-day spike on the reference documents will decide go or no-go before the schema work (a new migration for ingestion jobs and extracted fields).
+
+**Later (Phase 2+):**
+- A `containers` child table, if per-container queries are needed.
+- `mills` / `destinations` as reference tables, if free-text drift becomes a problem.
+- An audit log.
+- Roles (viewer vs. editor).
+- ETA notifications.
+- Fargate, once a single instance isn't enough.
+
+---
+
+## 11. Decision log
+
+| Decision | Rationale |
+|---|---|
+| chi router | Thin, `net/http`-compatible, good sub-routers and middleware. Gin/Echo add little for a small CRUD API |
+| pgx + hand-written SQL in `store/` (sqlc was planned, not adopted) | Only a handful of fixed queries. The dynamic list query needs hand-built `WHERE`/`ORDER BY` either way. Keeping all SQL in one package keeps it reviewable. Revisit sqlc if the query count grows |
+| Allowlists for identifiers, placeholders for values | Identifiers are the real injection risk. A query-builder library wouldn't remove the need for the allowlist |
+| Migrations run outside the API (golang-migrate CLI) | The schema can be reviewed and rolled out on its own, and no API instance races to migrate |
+| `updated_at` maintained by a trigger | Correct on every write path, including manual SQL. The basis for ETags |
+| Exact decimals for price, `date` for dates | Money must not drift through floats, and BoL dates have no time of day or timezone |
+| Strict JSON decoding (unknown fields rejected, 1 MB cap) | Typos fail loudly instead of silently dropping data |
+| 4-state `status` instead of the spec's boolean | "Arrived at port, not yet collected" is a real operational state |
+| `fulfillment_type` + `warehouse_name` | The client runs three warehouses, so a boolean can't say which one |
+| Container-level detail deferred | Summary totals cover current needs. Add the child table only when it's asked for |
+| Elastic Beanstalk single instance + separate RDS | Low cost and low setup effort at ~2 concurrent users, with a clear path to Fargate |
+| Session cookies, not JWT | Single API. Server-side sessions revoke cleanly |
+
+---
+
+## 12. Conventions
+
+- **Commits:** use conventional prefixes (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`), with a scope where it helps (`feat(database): …`). **No AI-attribution trailers** (`Co-Authored-By` or session links) in this repo.
+- **Branches:** work on a feature branch and merge to `main` via PR. CI must pass.
+- **Go:** run `gofmt` and `go vet` (`make lint`). Every file starts with a package doc or file header, and every function has a doc comment saying what it does and any non-obvious contract. Keep SQL in `store/` and HTTP concerns in `httpapi/`.
+- **Schema:** follow [`database/README.md`](../database/README.md). Update §4 and §6.1 of this document when the data model changes meaning.
