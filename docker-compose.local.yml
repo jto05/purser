@@ -9,6 +9,7 @@ services:
       POSTGRES_USER: transitlog
       POSTGRES_PASSWORD: transitlog
       POSTGRES_DB: transitlog
+    restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -27,6 +28,7 @@ services:
     volumes:
       - s3data:/data
       - ./deploy/local/s3.json:/etc/seaweedfs/s3.json:ro
+    restart: unless-stopped
     # Published so browsers can follow presigned download URLs.
     ports:
       - "${S3_PORT:-8333}:8333"
