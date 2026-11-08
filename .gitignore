@@ -18,6 +18,7 @@ yarn-error.log*
 .env
 .env.*
 !.env.example
+/docs/reference/
 
 # OS / editor
 .DS_Store
