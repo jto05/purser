@@ -6,7 +6,7 @@ TransitLog tracks plywood an importer has in transit: what's on the water, when 
 - [`database/README.md`](../database/README.md) — migration commands, schema-change rules
 - [`frontend/README.md`](../frontend/README.md) — running the UI
 
-**Built vs planned.** The code today stores one row per bill of lading (BoL). The agreed next step is one row per **container** with one row per **pack** inside it (§3.2), followed by PDF ingestion (§7). Anything marked *planned* is design only.
+**Built vs planned.** The data model is one row per **container**, with one row per physical **pack** inside it (§3). Next is PDF ingestion (§7). Anything marked *planned* is design only.
 
 ## Glossary
 
@@ -55,27 +55,12 @@ docs/reference/       sample documents: local only, never committed (real client
 |---|---|---|
 | `0001_init` | built | `shipments`, `attachments`, `users`, `sessions`; `pg_trgm`, `pgcrypto` |
 | `0002_search_and_integrity` | built | search index, warehouse-name CHECK, `updated_at` trigger |
-| `0003_containers_packages` | planned | §3.2 |
+| `0003_containers_packages` | built | one row per container (unique `container_number`, non-unique `bol_number`); `packages` |
 | `0004_documents` | planned | §7 |
 
-### 3.1 Today
+### 3.1 Containers and packs
 
-`shipments` has one row per BoL, with a unique `bol_number`. Notable columns:
-- `price` is `numeric(12,2)`: exact, and sent as a JSON string.
-- `order_date` / `eta` are `date`, not timestamps.
-- `status` CHECK: `ordered | in_transit | arrived_port | delivered`.
-- `fulfillment_type` CHECK: `client_pickup | warehouse_storage`. `warehouse_name` is required for `warehouse_storage`, because the client has three warehouses.
-- `updated_at` is maintained by a trigger and never set by the API.
-
-The other tables:
-- `attachments`: S3 key and metadata, cascades with its shipment. No endpoints yet.
-- `users` / `sessions`: for the planned login. Not used yet.
-
-Full columns are in `database/migrations/`.
-
-### 3.2 Planned: containers and packs
-
-The client works from packing lists and sells packs out of containers, so:
+The client works from packing lists and sells packs out of containers:
 
 ```mermaid
 erDiagram
@@ -103,26 +88,25 @@ erDiagram
     }
 ```
 
-`shipments` changes:
-- Add `container_number`. Existing rows are backfilled `'UNKNOWN-' || id`.
-- Drop the `bol_number` unique constraint.
-- Move `item_product` and `customer_po_number` to `packages`.
-- Drop `client_purchased` and `total_containers`, which become derived values.
-- Rename `total_gross_weight_kg` → `gross_weight_kg` and `total_cbm` → `cbm`.
+`shipments` is one row per container (the name predates the model). Notable columns:
+- `price` is `numeric(12,2)`: exact, and sent as a JSON string.
+- `order_date` / `eta` are `date`, not timestamps.
+- `status` CHECK: `ordered | in_transit | arrived_port | delivered`.
+- `fulfillment_type` CHECK: `client_pickup | warehouse_storage`. `warehouse_name` is required for `warehouse_storage`, because the client has three warehouses.
+- `updated_at` on both tables is maintained by a trigger and never set by the API.
+- Rows that existed before 0003 got the placeholder `container_number = 'UNKNOWN-' || id`.
 
 Rules:
-1. **One `packages` row per physical pack.** Grouped input ("40 packs") is expanded into 40 rows, so selling 10 means tagging 10 rows rather than splitting one.
-2. **Purchased ⇔ `customer_po_number IS NOT NULL`.** There is no boolean.
+1. **One `packages` row per physical pack.** Grouped input ("40 packs", the `count` field) is expanded into 40 rows, so selling 10 means tagging 10 rows rather than splitting one.
+2. **Purchased ⇔ `customer_po_number IS NOT NULL`.** There is no boolean. The API returns a derived `purchased` on each pack and `package_count` / `purchased_count` on each container.
 3. **Only people set customer POs.** Ingestion never writes them.
 
-Planned API:
-- `POST /api/shipments` accepts `packages[]`, inserted in one transaction.
-- `GET` / `POST /api/shipments/{id}/packages`. POST takes an optional `count`.
-- `PUT` / `DELETE /api/packages/{id}`.
-- `POST /api/packages/assign-po`.
-- `PATCH /api/shipments?bol_number=` updates status and ETA for a whole BoL.
+### 3.2 Other tables
 
-This breaks the frontend and the §5 contracts, so ship it in one PR with the backend changes.
+- `attachments`: S3 key and metadata, cascades with its shipment. No endpoints yet; `documents` replaces it in §7.
+- `users` / `sessions`: for the planned login. Not used yet.
+
+Full columns are in `database/migrations/`.
 
 ## 4. Backend
 
@@ -134,21 +118,23 @@ This breaks the frontend and the §5 contracts, so ship it in one PR with the ba
 3. `Recoverer`
 4. `Timeout(30s)`, which also cancels in-flight queries
 
-**Handler pattern:** parse → `Normalize()` → store call → `writeJSON`, or `writeStoreError` on failure. `Normalize()` is the only validation path; create, PUT and PATCH all use it. `decodeJSON` caps the body at 1 MB and rejects unknown fields and trailing data.
+**Handler pattern:** parse → `Normalize()` → store call → `writeJSON`, or `writeStoreError` on failure. `ShipmentInput.Normalize()` and `PackageInput.Normalize()` are the only validation paths. `decodeJSON` caps the body at 1 MB and rejects unknown fields and trailing data.
+
+**Transactions:** creating a container with `packages[]` and `assign-po` are all-or-nothing. Store code that must run inside a transaction takes a `querier`, which both the pool and a `pgx.Tx` satisfy.
 
 **Error → status**, mapped in one place (`writeStoreError`):
 
 | Error | HTTP |
 |---|---|
 | `domain.ValidationError` (incl. CHECK/NOT NULL via `translate`) | 400 |
-| `store.ErrNotFound` | 404 |
-| `store.ErrDuplicateBOL` (→ `ErrDuplicateContainer` after §3.2) | 409 |
+| `store.ErrNotFound`, `store.ErrPackageNotFound` (incl. a pack pointing at a missing container, FK `23503`) | 404 |
+| `store.ErrDuplicateContainer`, `store.ErrDuplicatePack` | 409 |
 | `store.ErrStale` (stale `If-Match`) | 412 |
 | anything else | 500, logged with the request ID; the client sees a generic message |
 
 **SQL safety.** Values only ever go in as `$n` parameters. Sort and filter columns come from the allowlists in `store/list.go`, so an unknown key is a 400. `escapeLike` makes `%` and `_` match literally. Ordering is `<col> <dir> NULLS LAST, id` so pages stay stable.
 
-**Search index contract.** `store.searchExpr` must be textually identical to the `idx_shipments_search` expression, or Postgres won't use the index. `TestSearchUsesTrigramIndex` enforces this. Changing the searchable fields therefore needs a migration *and* a code change.
+**Search index contract.** Search matches container fields, or any pack's number or PO, through a `UNION` so each side can use its own trigram index. `store.searchExpr` / `packageSearchExpr` must be textually identical to the `idx_shipments_search` / `idx_packages_search` expressions, or Postgres won't use them. `TestSearchUsesTrigramIndex` enforces both. Changing the searchable fields therefore needs a migration *and* a code change.
 
 **Optimistic concurrency.** The ETag is `updated_at` in Unix microseconds. PUT and PATCH honor `If-Match`, and PATCH also guards its own read-modify-write. This relies on the `updated_at` trigger.
 
@@ -162,10 +148,11 @@ Routes and payloads: [`backend/README.md`](../backend/README.md#api-reference).
 
 | If you change… | …also change |
 |---|---|
-| a `shipments` column | `shipmentColumns`, `scanShipment`, `inputArgs` (`store/shipments.go`); `domain.ShipmentInput`; `exportHeader`/`csvRow` (`httpapi/export.go`) |
+| a `shipments` column | `shipmentColumns`, `scanShipment`, `inputArgs` (`store/shipments.go`), the INSERT in `CreateWithPackages`; `domain.ShipmentInput`; `exportHeader`/`csvRow` (`httpapi/export.go`) |
+| a `packages` column | `packageColumns`, `scanPackage`, `packageInputArgs` (`store/packages.go`); `domain.PackageInput` |
 | `status` / `fulfillment_type` values | the constants and `Valid()` in `domain/shipment.go` |
-| `idx_shipments_search` | `searchExpr` (`store/list.go`) |
-| the unique-constraint name | `translate` (`store/errors.go`) |
+| `idx_shipments_search` / `idx_packages_search` | `searchExpr` / `packageSearchExpr` (`store/list.go`) |
+| a unique or FK constraint name | `translate` (`store/errors.go`) |
 | the `updated_at` trigger | don't: ETags depend on it |
 | a sortable/filterable column | the allowlists in `store/list.go` |
 
@@ -177,7 +164,7 @@ Routes and payloads: [`backend/README.md`](../backend/README.md#api-reference).
 - Send the `ETag` back as `If-Match`.
 - Sort, filter and page on the server.
 
-`frontend/src/App.tsx` predates this contract: it reads a bare array, sorts on the client, treats `price` as a number, and sends no `If-Match`.
+`frontend/src/App.tsx` predates this contract: it reads a bare array, sorts on the client, treats `price` as a number, and sends no `If-Match`. It also still uses the pre-0003 fields (`item_product`, `client_purchased`, `customer_po_number`, `total_*`), which the API now rejects, and has no `container_number` or pack screens. The changes are listed in [`backend/README.md`](../backend/README.md#changes-for-the-frontend).
 
 ## 6. Running and testing
 
@@ -263,8 +250,8 @@ Other roadmap items:
 | Four-state `status` | "At port, not collected" is a real state |
 | `fulfillment_type` + `warehouse_name` | Three warehouses |
 | Session cookies, not JWT | Single API, clean revocation |
-| *(2026-11)* One row per container, one row per pack, PO per pack | The client works from packing lists and sells packs individually |
-| *(2026-11)* Grade verbatim, sizes in numeric mm | Grade notation varies by mill; dimensions stay sortable |
+| One row per container, one row per pack, PO per pack (2026-11) | The client works from packing lists and sells packs individually |
+| Grade verbatim, sizes in numeric mm (2026-11) | Grade notation varies by mill; dimensions stay sortable |
 | *(2026-11)* Ingestion: pluggable extractor + Go checks + human apply | Formats vary and some PDFs have no text layer. Trust comes from the checks |
 | *(2026-11)* Extractor: Claude Opus 5.5 | Reads any layout or language, including PDFs with no text layer, with no per-format code. ~$0.05–0.15 per document |
 
