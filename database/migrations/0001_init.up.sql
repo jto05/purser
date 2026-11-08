@@ -1,3 +1,7 @@
+-- Initial schema: shipments (one row per bill of lading), attachments
+-- (PDFs stored in S3, linked to a shipment), and users/sessions for login.
+-- Enables pg_trgm for fuzzy text search and pgcrypto for gen_random_uuid().
+
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS pgcrypto; -- gen_random_uuid()
 

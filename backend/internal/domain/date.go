@@ -1,3 +1,6 @@
+// This file defines Date, a nullable calendar date that travels as
+// "YYYY-MM-DD" in JSON and maps to a Postgres `date` column.
+
 package domain
 
 import (
@@ -18,6 +21,7 @@ type Date struct {
 	Valid bool
 }
 
+// MarshalJSON encodes d as "YYYY-MM-DD", or as null when d is not Valid.
 func (d Date) MarshalJSON() ([]byte, error) {
 	if !d.Valid {
 		return []byte("null"), nil
@@ -25,6 +29,9 @@ func (d Date) MarshalJSON() ([]byte, error) {
 	return []byte(`"` + d.Time.Format(dateLayout) + `"`), nil
 }
 
+// UnmarshalJSON accepts a "YYYY-MM-DD" string; null and "" both decode to
+// a null Date. Any other format, including full RFC 3339 timestamps, is an
+// error.
 func (d *Date) UnmarshalJSON(b []byte) error {
 	s := string(b)
 	if s == "null" || s == `""` {
@@ -64,4 +71,17 @@ func (d Date) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return d.Time, nil
+}
+
+// ParseDate parses a "YYYY-MM-DD" string (e.g. from a query parameter).
+// An empty string yields an invalid (null) Date and no error.
+func ParseDate(s string) (Date, error) {
+	if s == "" {
+		return Date{}, nil
+	}
+	t, err := time.Parse(dateLayout, s)
+	if err != nil {
+		return Date{}, fmt.Errorf("date must be in YYYY-MM-DD format: %w", err)
+	}
+	return Date{Time: t, Valid: true}, nil
 }

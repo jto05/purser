@@ -1,3 +1,5 @@
+// Package config loads the API's runtime settings from environment
+// variables.
 package config
 
 import (
@@ -15,6 +17,8 @@ type Config struct {
 	SessionSecret string
 }
 
+// Load reads Config from the environment, applying defaults (PORT=8080,
+// AWS_REGION=us-east-1). It returns an error if DATABASE_URL is unset.
 func Load() (Config, error) {
 	cfg := Config{
 		Port:          getEnv("PORT", "8080"),
@@ -31,6 +35,8 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+// getEnv returns the environment variable key, or fallback if it is unset
+// or empty.
 func getEnv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

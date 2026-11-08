@@ -1,3 +1,4 @@
+// Package storage keeps shipment attachments (PDFs) in Amazon S3.
 package storage
 
 import (
@@ -15,11 +16,14 @@ import (
 // through the backend (validated here, not trusted from the client); only
 // downloads use presigned URLs so bytes flow browser<->S3 directly.
 type Store struct {
-	client     *s3.Client
-	presigner  *s3.PresignClient
-	bucket     string
+	client    *s3.Client
+	presigner *s3.PresignClient
+	bucket    string
 }
 
+// NewStore creates a Store for bucket in region, using the default AWS
+// credential chain (environment variables, shared config, or the instance
+// role).
 func NewStore(ctx context.Context, region, bucket string) (*Store, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
 	if err != nil {
@@ -40,6 +44,8 @@ func Key(shipmentID, attachmentID string) string {
 	return fmt.Sprintf("shipments/%s/%s.pdf", shipmentID, attachmentID)
 }
 
+// Upload writes body to S3 under key with the given Content-Type, replacing
+// any existing object.
 func (s *Store) Upload(ctx context.Context, key, contentType string, body io.Reader) error {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
@@ -53,6 +59,8 @@ func (s *Store) Upload(ctx context.Context, key, contentType string, body io.Rea
 	return nil
 }
 
+// Delete removes the object at key. Like S3 itself, it does not treat a
+// missing key as an error.
 func (s *Store) Delete(ctx context.Context, key string) error {
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),

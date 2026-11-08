@@ -8,7 +8,7 @@ The schema is the contract between this directory and `../backend`. See [`../doc
 
 | Owned here (database) | Owned by `../backend` (API) |
 |---|---|
-| Tables, columns, types, constraints | The SQL queries in `backend/internal/httpapi/` |
+| Tables, columns, types, constraints | The SQL queries in `backend/internal/store/` |
 | Indexes (incl. the `pg_trgm` search index) | Go structs in `backend/internal/domain/` |
 | Migrations (`migrations/`) | Request validation, auth, S3 |
 | Seed data (`seed/`) | |
@@ -27,10 +27,11 @@ The backend queries tables directly. That means **the schema is a public interfa
 
 These are the parts the API depends on most tightly — change with care:
 
-- `shipments` column names/types (scanned positionally in `backend/internal/httpapi/shipments.go`)
+- `shipments` column names/types (scanned positionally in `backend/internal/store/shipments.go` — see ARCHITECTURE.md §6.1 for everything that must change with them)
 - `status` and `fulfillment_type` CHECK values (mirrored as Go enums in `backend/internal/domain/shipment.go`)
 - `bol_number` UNIQUE constraint
-- `idx_shipments_search` — the list endpoint's free-text search expression
+- `idx_shipments_search` — the list endpoint's free-text search expression (mirrored verbatim as `searchExpr` in `backend/internal/store/list.go`; `TestSearchUsesTrigramIndex` fails if they drift)
+- `shipments_set_updated_at` trigger — the backend relies on it to maintain `updated_at`
 - `order_date`/`eta` being `date` (not `timestamptz`)
 
 ## Commands
