@@ -160,7 +160,7 @@
 }
 
 .shipment-table tbody .shipment-row:hover td,
-.shipment-table tbody .shipment-row:hover .bol-number {
+.shipment-table tbody .shipment-row:hover .container-number {
   color: #fff;
 }
 
@@ -207,7 +207,7 @@
   overflow-wrap: anywhere;
 }
 
-.shipment-table .bol-number {
+.shipment-table .container-number {
   color: var(--shipment-heading);
   font-weight: 700;
 }

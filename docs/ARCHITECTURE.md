@@ -171,7 +171,7 @@ Routes and payloads: [`backend/README.md`](../backend/README.md#api-reference).
 - Send the `ETag` back as `If-Match`.
 - Sort, filter and page on the server.
 
-`frontend/src/App.tsx` predates this contract: it reads a bare array, sorts on the client, treats `price` as a number, and sends no `If-Match`. It also still uses the pre-0003 fields (`item_product`, `client_purchased`, `customer_po_number`, `total_*`), which the API now rejects, and has no `container_number` or pack screens. The changes are listed in [`backend/README.md`](../backend/README.md#changes-for-the-frontend).
+`frontend/src/App.tsx` still has gaps against this contract: it sorts on the client, treats `price` as a number, sends no `If-Match`, and uses the pre-0003 fields (`item_product`, `client_purchased`, `customer_po_number`, `total_*`), which the API now rejects. Pack screens are also not implemented. The changes are listed in [`backend/README.md`](../backend/README.md#changes-for-the-frontend).
 
 ## 6. Running and testing
 

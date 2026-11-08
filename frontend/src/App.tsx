@@ -3,6 +3,7 @@ import './App.css'
 
 type Shipment = {
   id: string
+  container_number: string
   bol_number: string
   item_product: string
   mill: string
@@ -24,12 +25,12 @@ type Shipment = {
   updated_at?: string
 }
 
-type ShipmentSortKey = 'bol_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
+type ShipmentSortKey = 'container_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
 type SortDirection = 'asc' | 'desc'
 type Theme = 'light' | 'dark'
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
-  { key: 'bol_number', label: 'BOL number' },
+  { key: 'container_number', label: 'Container number' },
   { key: 'status', label: 'Status' },
   { key: 'mill', label: 'Mill' },
   { key: 'destination', label: 'Destination' },
@@ -60,6 +61,7 @@ function compareShipments(
 }
 
 type ShipmentForm = {
+  container_number: string
   bol_number: string
   item_product: string
   mill: string
@@ -86,6 +88,7 @@ function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   })
   const [shipments, setShipments] = useState<Shipment[]>([])
+  const [shipmentTotal, setShipmentTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingShipment, setEditingShipment] = useState<Shipment | null>(null)
@@ -94,7 +97,7 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
-  const [sortKey, setSortKey] = useState<ShipmentSortKey>('eta')
+  const [sortKey, setSortKey] = useState<ShipmentSortKey>('container_number')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
 
   useEffect(() => {
@@ -117,8 +120,9 @@ function App() {
         if (!response.ok) {
           throw new Error(`Request failed (${response.status})`)
         }
-        const data: Shipment[] = await response.json()
-        setShipments(data)
+        const data: { items: Shipment[]; total: number } = await response.json()
+        setShipments(data.items)
+        setShipmentTotal(data.total)
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Unable to load shipments')
@@ -139,6 +143,7 @@ function App() {
     setIsCreating(false)
     setSaveError('')
     setForm({
+      container_number: shipment.container_number,
       bol_number: shipment.bol_number,
       item_product: shipment.item_product,
       mill: shipment.mill,
@@ -164,6 +169,7 @@ function App() {
     setIsCreating(true)
     setSaveError('')
     setForm({
+      container_number: '',
       bol_number: '',
       item_product: '',
       mill: '',
@@ -204,6 +210,7 @@ function App() {
     setSaving(true)
     setSaveError('')
     const payload = {
+      container_number: form.container_number,
       bol_number: form.bol_number,
       item_product: form.item_product,
       mill: form.mill,
@@ -246,6 +253,7 @@ function App() {
         )))
       } else {
         setShipments((current) => [...current, savedShipment])
+        setShipmentTotal((current) => current + 1)
       }
       setEditingShipment(null)
       setIsCreating(false)
@@ -275,7 +283,7 @@ function App() {
             {theme === 'light' ? '☾ Dark mode' : '☀ Light mode'}
           </button>
           <p className="shipment-count">
-            {loading ? 'Loading shipments' : `${shipments.length} total`}
+            {loading ? 'Loading shipments' : `${shipmentTotal} total`}
           </p>
           <button type="button" className="add-shipment-button" onClick={startCreating}>
             + Add shipment
@@ -335,7 +343,7 @@ function App() {
                         }
                       }}
                     >
-                      <td className="bol-number">{shipment.bol_number}</td>
+                      <td className="container-number">{shipment.container_number}</td>
                       <td>
                         <span className={`status status-${shipment.status}`}>
                           {shipment.status.replaceAll('_', ' ')}
@@ -358,7 +366,7 @@ function App() {
                         <button
                           type="button"
                           className="edit-button"
-                          aria-label={`Edit shipment ${shipment.bol_number}`}
+                          aria-label={`Edit shipment ${shipment.container_number}`}
                           onClick={(event) => {
                             event.stopPropagation()
                             startEditing(shipment)
@@ -375,6 +383,10 @@ function App() {
                             <strong>Notes</strong>
                             <p>{shipment.notes || 'No notes for this shipment.'}</p>
                             <dl className="shipment-extra-details">
+                              <div>
+                                <dt>BOL Number</dt>
+                                <dd>{shipment.bol_number}</dd>
+                              </div>
                               <div>
                                 <dt>Customer PO Number</dt>
                                 <dd>{shipment.customer_po_number || '—'}</dd>
@@ -436,6 +448,10 @@ function App() {
 
             <form className="edit-form" onSubmit={saveShipment}>
               <div className="edit-fields">
+                <label>
+                  Container number
+                  <input required name="container_number" value={form.container_number} onChange={(event) => updateForm('container_number', event.target.value)} />
+                </label>
                 <label>
                   BOL number
                   <input required name="bol_number" value={form.bol_number} onChange={(event) => updateForm('bol_number', event.target.value)} />
