@@ -169,3 +169,46 @@ func packageID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	}
 	return id, true
 }
+
+// maxAssignIDs caps how many packs one assign-po request may touch.
+const maxAssignIDs = 1000
+
+// assignPORequest is the body of POST /api/packages/assign-po.
+// CustomerPONumber must be present: a string assigns it, null clears it.
+// Requiring the key means a forgotten field can't silently un-sell packs.
+type assignPORequest struct {
+	PackageIDs       []uuid.UUID     `json:"package_ids"`
+	CustomerPONumber json.RawMessage `json:"customer_po_number"`
+}
+
+// handleAssignPO serves POST /api/packages/assign-po: tags the packs a
+// customer bought with their PO (or clears it with null) in one
+// transaction, and responds with {"updated": n}.
+func (s *Server) handleAssignPO(w http.ResponseWriter, r *http.Request) {
+	var req assignPORequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeStoreError(w, r, err)
+		return
+	}
+	if len(req.PackageIDs) == 0 || len(req.PackageIDs) > maxAssignIDs {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("package_ids must list 1 to %d packs", maxAssignIDs))
+		return
+	}
+	if req.CustomerPONumber == nil {
+		writeError(w, http.StatusBadRequest, "customer_po_number is required (use null to clear it)")
+		return
+	}
+	var po *string
+	if err := json.Unmarshal(req.CustomerPONumber, &po); err != nil {
+		writeError(w, http.StatusBadRequest, "customer_po_number must be a string or null")
+		return
+	}
+	po = domain.NormalizePONumber(po)
+
+	n, err := s.packages.AssignPO(r.Context(), req.PackageIDs, po)
+	if err != nil {
+		s.writeStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"updated": n})
+}

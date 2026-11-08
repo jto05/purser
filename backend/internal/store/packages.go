@@ -171,3 +171,37 @@ func collectPackages(rows pgx.Rows, err error) ([]domain.Package, error) {
 	}
 	return pkgs, nil
 }
+
+// AssignPO sets customer_po_number on every pack in ids (nil clears it,
+// marking the packs available again) and returns how many changed. It is
+// all-or-nothing: if any id doesn't exist, nothing is updated and the
+// error is ErrPackageNotFound.
+func (s *Packages) AssignPO(ctx context.Context, ids []uuid.UUID, po *string) (int64, error) {
+	unique := make([]uuid.UUID, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
+
+	cmd, err := tx.Exec(ctx,
+		`UPDATE packages SET customer_po_number = $2 WHERE id = ANY($1)`, unique, po)
+	if err != nil {
+		return 0, fmt.Errorf("assign po: %w", err)
+	}
+	if cmd.RowsAffected() != int64(len(unique)) {
+		return 0, ErrPackageNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return cmd.RowsAffected(), nil
+}

@@ -6,6 +6,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -133,4 +134,69 @@ func TestPackages(t *testing.T) {
 	a.mustStatus(resp, b, http.StatusNotFound)
 	resp, b = a.do("GET", "/api/packages/not-a-uuid", "")
 	a.mustStatus(resp, b, http.StatusBadRequest)
+}
+
+// TestAssignPO sells 10 of a container's 40 packs, then checks the counts,
+// the all-or-nothing rule for unknown ids, un-assigning with null, and the
+// request validation.
+func TestAssignPO(t *testing.T) {
+	a := newTestAPI(t)
+	box := a.create(seedA)["id"].(string)
+	packs := a.createPacks(box, `{"quantity":33,"thickness_mm":12,"count":40}`)
+
+	ids := []string{}
+	for _, p := range packs[:10] {
+		ids = append(ids, `"`+p["id"].(string)+`"`)
+	}
+	sold := "[" + strings.Join(ids, ",") + "]"
+
+	assign := func(body string) (*http.Response, map[string]any) {
+		resp, b := a.do("POST", "/api/packages/assign-po", body)
+		var out map[string]any
+		_ = json.Unmarshal(b, &out)
+		return resp, out
+	}
+
+	// Duplicate ids count once.
+	resp, out := assign(`{"package_ids":` + sold[:len(sold)-1] + `,` + ids[0] + `],"customer_po_number":" PO-2001 "}`)
+	if resp.StatusCode != http.StatusOK || out["updated"] != float64(10) {
+		t.Fatalf("assign: %d %v", resp.StatusCode, out)
+	}
+	sh := a.getJSON("/api/shipments/" + box)
+	if sh["package_count"] != float64(40) || sh["purchased_count"] != float64(10) {
+		t.Errorf("counts = %v / %v, want 40 / 10", sh["package_count"], sh["purchased_count"])
+	}
+	if p := a.getJSON("/api/packages/" + packs[0]["id"].(string)); p["customer_po_number"] != "PO-2001" {
+		t.Errorf("PO not trimmed/applied: %v", p["customer_po_number"])
+	}
+
+	// One unknown id: nothing changes.
+	unknown := `["` + packs[10]["id"].(string) + `","00000000-0000-0000-0000-000000000000"]`
+	resp, _ = assign(`{"package_ids":` + unknown + `,"customer_po_number":"PO-9"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown id: status %d, want 404", resp.StatusCode)
+	}
+	if got := a.getJSON("/api/shipments/" + box)["purchased_count"]; got != float64(10) {
+		t.Errorf("partial update leaked through: purchased_count %v", got)
+	}
+
+	// null un-assigns.
+	resp, out = assign(`{"package_ids":` + sold + `,"customer_po_number":null}`)
+	if resp.StatusCode != http.StatusOK || out["updated"] != float64(10) {
+		t.Fatalf("unassign: %d %v", resp.StatusCode, out)
+	}
+	if got := a.getJSON("/api/shipments/" + box)["purchased_count"]; got != float64(0) {
+		t.Errorf("purchased_count after unassign = %v", got)
+	}
+
+	for _, bad := range []string{
+		`{"package_ids":[],"customer_po_number":"PO-1"}`,
+		`{"package_ids":` + sold + `}`, // missing PO key
+		`{"package_ids":` + sold + `,"customer_po_number":42}`,
+		`{"package_ids":["nope"],"customer_po_number":"PO-1"}`,
+	} {
+		if resp, _ := assign(bad); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", bad, resp.StatusCode)
+		}
+	}
 }

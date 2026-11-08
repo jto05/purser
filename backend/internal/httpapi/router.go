@@ -74,6 +74,7 @@ func (s *Server) Router() http.Handler {
 			})
 		})
 
+		r.Post("/packages/assign-po", s.handleAssignPO)
 		r.Route("/packages/{packageID}", func(r chi.Router) {
 			r.Get("/", s.handleGetPackage)
 			r.Put("/", s.handleUpdatePackage)
