@@ -105,7 +105,7 @@ func ensureExtensions(t *testing.T, ctx context.Context, admin *pgx.Conn) {
 func Truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		"TRUNCATE shipments, attachments, sessions, users CASCADE"); err != nil {
+		"TRUNCATE shipments, documents, sessions, users CASCADE"); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 }

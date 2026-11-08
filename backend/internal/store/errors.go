@@ -25,6 +25,10 @@ var (
 	// ErrStale means the row changed since the client read it (optimistic
 	// concurrency check on updated_at failed).
 	ErrStale = errors.New("shipment was modified by someone else; reload and retry")
+	// ErrDocumentNotFound means no document matched the given id.
+	ErrDocumentNotFound = errors.New("document not found")
+	// ErrLinkNotFound means the document isn't linked to that shipment.
+	ErrLinkNotFound = errors.New("document is not linked to this shipment")
 )
 
 // Postgres SQLSTATE codes we translate into domain errors.
@@ -53,10 +57,13 @@ func translate(err error) error {
 			return ErrDuplicatePack
 		}
 	case pgForeignKeyViolation:
-		// The only FK a client can break: a pack pointing at a shipment that
-		// doesn't exist.
-		if pgErr.ConstraintName == "packages_shipment_id_fkey" {
+		// The FKs a client can break: a pack or a document link pointing at
+		// a shipment that doesn't exist, or a link to a missing document.
+		switch pgErr.ConstraintName {
+		case "packages_shipment_id_fkey", "document_shipments_shipment_id_fkey":
 			return ErrNotFound
+		case "document_shipments_document_id_fkey":
+			return ErrDocumentNotFound
 		}
 	case pgCheckViolation, pgNotNull:
 		return &domain.ValidationError{Msg: "violates constraint " + pgErr.ConstraintName}

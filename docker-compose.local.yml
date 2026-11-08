@@ -20,11 +20,13 @@ services:
 
   s3:
     image: chrislusf/seaweedfs:3.80
-    # Small volumes: SeaweedFS reserves space per volume, and the defaults
-    # can claim several GB on an empty store.
+    # Small volumes: the default size limit lets an empty store claim
+    # several GB. Volumes are created 7 at a time per bucket and cost
+    # almost nothing while empty, so allow plenty: with too few, a second
+    # bucket (such as the storage test's) leaves none for the first.
     command: >-
       server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json
-      -master.volumeSizeLimitMB=32 -volume.max=8
+      -master.volumeSizeLimitMB=32 -volume.max=100
     volumes:
       - s3data:/data
       - ./deploy/local/s3.json:/etc/seaweedfs/s3.json:ro

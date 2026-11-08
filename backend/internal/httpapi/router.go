@@ -16,7 +16,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transitlog/backend/internal/storage"
 	"transitlog/backend/internal/store"
 )
 
@@ -25,17 +24,20 @@ type Server struct {
 	db        *pgxpool.Pool
 	shipments *store.Shipments
 	packages  *store.Packages
-	files     *storage.Store
+	documents *store.Documents
+	files     FileStore
 	log       *slog.Logger
 }
 
-// NewServer builds a Server backed by db. files may be nil when S3 is not
-// configured; log receives request and error logs.
-func NewServer(db *pgxpool.Pool, files *storage.Store, log *slog.Logger) *Server {
+// NewServer builds a Server backed by db. files is nil when S3 is not
+// configured: the document endpoints that need the stored file then answer
+// 503. log receives request and error logs.
+func NewServer(db *pgxpool.Pool, files FileStore, log *slog.Logger) *Server {
 	return &Server{
 		db:        db,
 		shipments: store.NewShipments(db),
 		packages:  store.NewPackages(db),
+		documents: store.NewDocuments(db),
 		files:     files,
 		log:       log,
 	}
@@ -72,6 +74,19 @@ func (s *Server) Router() http.Handler {
 				r.Delete("/", s.handleDeleteShipment)
 				r.Get("/packages", s.handleListPackages)
 				r.Post("/packages", s.handleCreatePackages)
+				r.Get("/documents", s.handleListShipmentDocuments)
+			})
+		})
+
+		r.Route("/documents", func(r chi.Router) {
+			r.Get("/", s.handleListDocuments)
+			r.Post("/", s.handleUploadDocument)
+			r.Route("/{documentID}", func(r chi.Router) {
+				r.Get("/", s.handleGetDocument)
+				r.Delete("/", s.handleDeleteDocument)
+				r.Get("/download", s.handleDownloadDocument)
+				r.Put("/shipments/{shipmentID}", s.handleLinkDocument)
+				r.Delete("/shipments/{shipmentID}", s.handleUnlinkDocument)
 			})
 		})
 

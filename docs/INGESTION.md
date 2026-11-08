@@ -1,6 +1,6 @@
 # Document Ingestion
 
-**Status: planned.** How uploaded packing lists, BoLs and waybills become container and pack rows. [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.2 and §7 cover the data model and the summary.
+**Status: planned.** Upload and storage (step 1) are built; see [`backend/README.md`](../backend/README.md#documents). How uploaded packing lists, BoLs and waybills become container and pack rows. [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.2 and §7 cover the data model and the summary.
 
 **Decision:** documents are read by **Claude Opus 5.5** (`claude-opus-5-5`) through the Claude API. It reads each PDF as page images plus text, so one extractor handles every mill and forwarder layout, in any language, including PDFs with no text layer. Correctness doesn't depend on trusting the model: Go validation and a mandatory human review sit between the model and the database.
 

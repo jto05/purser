@@ -21,7 +21,8 @@ import (
 )
 
 // TestStoreRoundTrip uploads an object, downloads it through a presigned
-// URL the way a browser would, and deletes it.
+// URL the way a browser would (checking the filename header), and deletes
+// it.
 func TestStoreRoundTrip(t *testing.T) {
 	endpoint := os.Getenv("TEST_S3_ENDPOINT")
 	if endpoint == "" {
@@ -41,13 +42,13 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Fatalf("create bucket: %v", err)
 	}
 
-	key := Key("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002")
+	key := DocumentKey("00000000-0000-0000-0000-000000000001")
 	const body = "%PDF-1.4 test"
 	if err := st.Upload(ctx, key, "application/pdf", strings.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 
-	url, err := st.PresignedDownloadURL(ctx, key, 5*time.Minute)
+	url, err := st.PresignedDownloadURL(ctx, key, "Packing list №1.pdf", 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,10 @@ func TestStoreRoundTrip(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(got) != body {
 		t.Fatalf("download: status %d, body %q", resp.StatusCode, got)
+	}
+	// The key is a UUID, so the browser's filename comes from this header.
+	if cd := resp.Header.Get("Content-Disposition"); cd != `inline; filename*=utf-8''Packing%20list%20%E2%84%961.pdf` {
+		t.Errorf("Content-Disposition = %q", cd)
 	}
 
 	// A tampered signature must be refused, proving auth is enforced.
@@ -84,7 +89,7 @@ func TestStoreRoundTrip(t *testing.T) {
 		if err := split.Upload(ctx, key, "application/pdf", strings.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}
-		url, err := split.PresignedDownloadURL(ctx, key, 5*time.Minute)
+		url, err := split.PresignedDownloadURL(ctx, key, "a.pdf", 5*time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

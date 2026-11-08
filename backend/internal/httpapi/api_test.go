@@ -26,11 +26,17 @@ type testAPI struct {
 }
 
 // newTestAPI starts the full router over an empty, freshly migrated
-// "httpapi_test" schema. The server is closed when the test ends.
+// "httpapi_test" schema, with no file storage configured. The server is
+// closed when the test ends.
 func newTestAPI(t *testing.T) *testAPI {
+	return newTestAPIWithFiles(t, nil)
+}
+
+// newTestAPIWithFiles is newTestAPI with files as the object storage.
+func newTestAPIWithFiles(t *testing.T, files FileStore) *testAPI {
 	pool := testdb.New(t, "httpapi_test")
 	testdb.Truncate(t, pool)
-	srv := httptest.NewServer(NewServer(pool, nil, slog.New(slog.DiscardHandler)).Router())
+	srv := httptest.NewServer(NewServer(pool, files, slog.New(slog.DiscardHandler)).Router())
 	t.Cleanup(srv.Close)
 	return &testAPI{t: t, srv: srv, pool: pool}
 }
