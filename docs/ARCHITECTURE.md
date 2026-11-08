@@ -58,7 +58,8 @@ docs/reference/       sample documents: local only, never committed (real client
 | `0001_init` | built | `shipments`, `attachments`, `users`, `sessions`; `pg_trgm`, `pgcrypto` |
 | `0002_search_and_integrity` | built | search index, warehouse-name CHECK, `updated_at` trigger |
 | `0003_containers_packages` | built | one row per container (unique `container_number`, non-unique `bol_number`); `packages` |
-| `0004_documents` | planned | §7 |
+| `0004_documents` | built | `documents` (unique `sha256`), `document_shipments` links; drops `attachments` |
+| `0005` | planned | ingestion columns on `documents` (§7) |
 
 ### 3.1 Containers and packs
 
@@ -105,7 +106,8 @@ Rules:
 
 ### 3.2 Other tables
 
-- `attachments`: S3 key and metadata, cascades with its shipment. No endpoints yet; `documents` replaces it in §7.
+- `documents`: one row per uploaded PDF, holding metadata and the S3 key (`documents/<id>.pdf`), never the bytes. `sha256` is unique, so re-uploading a file returns the existing document.
+- `document_shipments`: links documents to containers, many to many, because one BoL covers several containers. Deleting either side removes only the link.
 - `users` / `sessions`: for the planned login. Not used yet.
 
 Full columns are in `database/migrations/`.
@@ -129,7 +131,7 @@ Full columns are in `database/migrations/`.
 | Error | HTTP |
 |---|---|
 | `domain.ValidationError` (incl. CHECK/NOT NULL via `translate`) | 400 |
-| `store.ErrNotFound`, `store.ErrPackageNotFound` (incl. a pack pointing at a missing container, FK `23503`) | 404 |
+| `store.ErrNotFound`, `store.ErrPackageNotFound`, `store.ErrDocumentNotFound`, `store.ErrLinkNotFound` (incl. a pack or link pointing at a missing row, FK `23503`) | 404 |
 | `store.ErrDuplicateContainer`, `store.ErrDuplicatePack` | 409 |
 | `store.ErrStale` (stale `If-Match`) | 412 |
 | anything else | 500, logged with the request ID; the client sees a generic message |
@@ -139,6 +141,8 @@ Full columns are in `database/migrations/`.
 **Search index contract.** Search matches container fields, or any pack's number or PO, through a `UNION` so each side can use its own trigram index. `store.searchExpr` / `packageSearchExpr` must be textually identical to the `idx_shipments_search` / `idx_packages_search` expressions, or Postgres won't use them. `TestSearchUsesTrigramIndex` enforces both. Changing the searchable fields therefore needs a migration *and* a code change.
 
 **Optimistic concurrency.** The ETag is `updated_at` in Unix microseconds. PUT and PATCH honor `If-Match`, and PATCH also guards its own read-modify-write. This relies on the `updated_at` trigger.
+
+**Documents.** Uploads are proxied through the API, which checks the `%PDF-` signature and the 20 MB cap; downloads are a 302 to a 5-minute presigned S3 URL. The order keeps rows and objects consistent: upload stores the object before the row (and deletes it if the row isn't written), delete removes the row before the object. A failure in between leaves only an unreferenced object. `httpapi.FileStore` is the storage interface, faked in tests. Without `S3_BUCKET`, upload, download and delete answer 503.
 
 **CSV export** (`/api/shipments/export.csv`) takes the list filters, ignores paging, and streams rows through `store.Each`.
 
@@ -152,6 +156,7 @@ Routes and payloads: [`backend/README.md`](../backend/README.md#api-reference).
 |---|---|
 | a `shipments` column | `shipmentColumns`, `scanShipment`, `inputArgs` (`store/shipments.go`), the INSERT in `CreateWithPackages`; `domain.ShipmentInput`; `exportHeader`/`csvRow` (`httpapi/export.go`) |
 | a `packages` column | `packageColumns`, `scanPackage`, `packageInputArgs` (`store/packages.go`); `domain.PackageInput` |
+| a `documents` column | `documentColumns`, `scanDocument` (`store/documents.go`); `domain.Document` |
 | `status` / `fulfillment_type` values | the constants and `Valid()` in `domain/shipment.go` |
 | `idx_shipments_search` / `idx_packages_search` | `searchExpr` / `packageSearchExpr` (`store/list.go`) |
 | a unique or FK constraint name | `translate` (`store/errors.go`) |
@@ -221,7 +226,7 @@ stateDiagram-v2
     needs_review --> applied: person reviews, edits, applies (one transaction)
 ```
 
-Full client workflow and design: [`INGESTION.md`](INGESTION.md).
+Full client workflow and design: [`INGESTION.md`](INGESTION.md). Upload, storage and linking (`POST /api/documents`, §3.2) are built; the steps below are not.
 
 1. **Extract** with **Claude Opus 5.5**, which reads the PDF directly, behind an `extract` interface. A one-day spike on the sample documents confirms accuracy and cost before the pipeline is built.
    - The output is JSON: doc type, BoL, containers, pack *lines* and printed totals, with a source snippet for each value.
@@ -238,7 +243,7 @@ Full client workflow and design: [`INGESTION.md`](INGESTION.md).
    - A packing list creates the container, or adds packs to it. If the container already has packs, the reviewer chooses Replace or Skip.
    - A BoL creates skeleton containers or updates BoL #, ETA and status.
    - POs are never touched.
-4. **Schema** (`0004`): `documents` holds the hash, S3 key, status, extraction and warnings (`jsonb`). `document_shipments` links one document to many containers. It replaces `attachments`.
+4. **Schema** (`0005`): adds status, doc type, extraction and warnings (`jsonb`) to `0004`'s `documents`.
 5. **Accuracy.** Reviewer corrections are stored. Accuracy is tracked per vendor, using fixtures kept outside the repo. Auto-apply comes only for vendors with a clean record.
 
 ## 8. Hosting (planned)
@@ -254,7 +259,6 @@ Deploy by running migrations, then starting the new version. The images and `doc
 - no secrets in git
 
 Other roadmap items:
-- attachment endpoints
 - login: opaque session cookie, 7-day sliding expiry; JWT rejected (single API, revocation)
 - frontend catch-up (§5)
 - later: an audit log, roles, ETA notifications, lookup tables for mills
