@@ -213,7 +213,9 @@ stateDiagram-v2
     needs_review --> applied: person reviews, edits, applies (one transaction)
 ```
 
-1. **Extract** behind an `extract` interface (an LLM reading the PDF, or Textract). A one-day spike on the sample documents picks one on accuracy and cost.
+Full client workflow and design: [`INGESTION.md`](INGESTION.md).
+
+1. **Extract** with **Claude Opus 5.5**, which reads the PDF directly, behind an `extract` interface. A one-day spike on the sample documents confirms accuracy and cost before the pipeline is built.
    - The output is JSON: doc type, BoL, containers, pack *lines* and printed totals, with a source snippet for each value.
    - Lines become one pack row each on apply (§3.2 rule 1).
 2. **Validate in Go.** A failure becomes a warning for the reviewer, never a silent rejection.
@@ -264,6 +266,7 @@ Other roadmap items:
 | *(2026-11)* One row per container, one row per pack, PO per pack | The client works from packing lists and sells packs individually |
 | *(2026-11)* Grade verbatim, sizes in numeric mm | Grade notation varies by mill; dimensions stay sortable |
 | *(2026-11)* Ingestion: pluggable extractor + Go checks + human apply | Formats vary and some PDFs have no text layer. Trust comes from the checks |
+| *(2026-11)* Extractor: Claude Opus 5.5 | Reads any layout or language, including PDFs with no text layer, with no per-format code. ~$0.05–0.15 per document |
 
 ## 10. Conventions
 
