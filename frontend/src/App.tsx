@@ -5,22 +5,20 @@ type Shipment = {
   id: string
   container_number: string
   bol_number: string
-  item_product: string
   mill: string
-  price?: number | null
+  price: string | number | null
   price_currency: string
   destination: string
   order_date: string | null
   eta: string | null
   status: 'ordered' | 'in_transit' | 'arrived_port' | 'delivered'
-  client_purchased: boolean
-  customer_po_number?: string | null
   fulfillment_type: 'client_pickup' | 'warehouse_storage'
   warehouse_name?: string | null
   notes: string
-  total_containers?: number | null
-  total_gross_weight_kg?: number | null
-  total_cbm?: number | null
+  gross_weight_kg: number | null
+  cbm: number | null
+  package_count: number
+  purchased_count: number
   created_at?: string
   updated_at?: string
 }
@@ -52,7 +50,9 @@ function compareShipments(
   if (leftValue == null) return rightValue == null ? 0 : 1
   if (rightValue == null) return -1
   let comparison: number
-  if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+  if (key === 'price') {
+    comparison = Number(leftValue) - Number(rightValue)
+  } else if (typeof leftValue === 'number' && typeof rightValue === 'number') {
     comparison = leftValue - rightValue
   } else {
     comparison = shipmentCollator.compare(String(leftValue), String(rightValue))
@@ -63,7 +63,6 @@ function compareShipments(
 type ShipmentForm = {
   container_number: string
   bol_number: string
-  item_product: string
   mill: string
   price: string
   price_currency: string
@@ -71,14 +70,11 @@ type ShipmentForm = {
   order_date: string
   eta: string
   status: Shipment['status']
-  client_purchased: boolean
-  customer_po_number: string
   fulfillment_type: Shipment['fulfillment_type']
   warehouse_name: string
   notes: string
-  total_containers: string
-  total_gross_weight_kg: string
-  total_cbm: string
+  gross_weight_kg: string
+  cbm: string
 }
 
 function App() {
@@ -145,7 +141,6 @@ function App() {
     setForm({
       container_number: shipment.container_number,
       bol_number: shipment.bol_number,
-      item_product: shipment.item_product,
       mill: shipment.mill,
       price: shipment.price == null ? '' : String(shipment.price),
       price_currency: shipment.price_currency,
@@ -153,14 +148,11 @@ function App() {
       order_date: shipment.order_date ?? '',
       eta: shipment.eta ?? '',
       status: shipment.status,
-      client_purchased: shipment.client_purchased,
-      customer_po_number: shipment.customer_po_number ?? '',
       fulfillment_type: shipment.fulfillment_type,
       warehouse_name: shipment.warehouse_name ?? '',
       notes: shipment.notes,
-      total_containers: shipment.total_containers == null ? '' : String(shipment.total_containers),
-      total_gross_weight_kg: shipment.total_gross_weight_kg == null ? '' : String(shipment.total_gross_weight_kg),
-      total_cbm: shipment.total_cbm == null ? '' : String(shipment.total_cbm),
+      gross_weight_kg: shipment.gross_weight_kg == null ? '' : String(shipment.gross_weight_kg),
+      cbm: shipment.cbm == null ? '' : String(shipment.cbm),
     })
   }
 
@@ -171,7 +163,6 @@ function App() {
     setForm({
       container_number: '',
       bol_number: '',
-      item_product: '',
       mill: '',
       price: '',
       price_currency: 'USD',
@@ -179,14 +170,11 @@ function App() {
       order_date: '',
       eta: '',
       status: 'ordered',
-      client_purchased: false,
-      customer_po_number: '',
       fulfillment_type: 'client_pickup',
       warehouse_name: '',
       notes: '',
-      total_containers: '',
-      total_gross_weight_kg: '',
-      total_cbm: '',
+      gross_weight_kg: '',
+      cbm: '',
     })
   }
 
@@ -212,22 +200,18 @@ function App() {
     const payload = {
       container_number: form.container_number,
       bol_number: form.bol_number,
-      item_product: form.item_product,
       mill: form.mill,
-      price: form.price === '' ? null : Number(form.price),
+      price: form.price === '' ? null : form.price,
       price_currency: form.price_currency,
       destination: form.destination,
       order_date: form.order_date || null,
       eta: form.eta || null,
       status: form.status,
-      client_purchased: form.client_purchased,
-      customer_po_number: form.customer_po_number || null,
       fulfillment_type: form.fulfillment_type,
       warehouse_name: form.warehouse_name || null,
       notes: form.notes,
-      total_containers: form.total_containers === '' ? null : Number(form.total_containers),
-      total_gross_weight_kg: form.total_gross_weight_kg === '' ? null : Number(form.total_gross_weight_kg),
-      total_cbm: form.total_cbm === '' ? null : Number(form.total_cbm),
+      gross_weight_kg: form.gross_weight_kg === '' ? null : Number(form.gross_weight_kg),
+      cbm: form.cbm === '' ? null : Number(form.cbm),
     }
 
     try {
@@ -355,7 +339,7 @@ function App() {
                       <td>
                         {shipment.price == null
                           ? '—'
-                          : `${shipment.price_currency || 'USD'} ${shipment.price.toLocaleString()}`}
+                          : `${shipment.price_currency || 'USD'} ${Number(shipment.price).toLocaleString()}`}
                       </td>
                       <td>
                         {shipment.fulfillment_type === 'client_pickup'
@@ -388,20 +372,20 @@ function App() {
                                 <dd>{shipment.bol_number}</dd>
                               </div>
                               <div>
-                                <dt>Customer PO Number</dt>
-                                <dd>{shipment.customer_po_number || '—'}</dd>
+                                <dt>Packages</dt>
+                                <dd>{shipment.package_count}</dd>
                               </div>
                               <div>
-                                <dt>Total Containers</dt>
-                                <dd>{shipment.total_containers ?? '—'}</dd>
+                                <dt>Purchased Packages</dt>
+                                <dd>{shipment.purchased_count}</dd>
                               </div>
                               <div>
                                 <dt>Gross Weight</dt>
-                                <dd>{shipment.total_gross_weight_kg == null ? '—' : `${shipment.total_gross_weight_kg.toLocaleString()} kg`}</dd>
+                                <dd>{shipment.gross_weight_kg == null ? '—' : `${shipment.gross_weight_kg.toLocaleString()} kg`}</dd>
                               </div>
                               <div>
-                                <dt>Total CBM</dt>
-                                <dd>{shipment.total_cbm ?? '—'}</dd>
+                                <dt>CBM</dt>
+                                <dd>{shipment.cbm ?? '—'}</dd>
                               </div>
                             </dl>
                           </div>
@@ -457,10 +441,6 @@ function App() {
                   <input required name="bol_number" value={form.bol_number} onChange={(event) => updateForm('bol_number', event.target.value)} />
                 </label>
                 <label>
-                  Product
-                  <input name="item_product" value={form.item_product} onChange={(event) => updateForm('item_product', event.target.value)} />
-                </label>
-                <label>
                   Mill
                   <input name="mill" value={form.mill} onChange={(event) => updateForm('mill', event.target.value)} />
                 </label>
@@ -501,28 +481,16 @@ function App() {
                   <input name="price_currency" value={form.price_currency} onChange={(event) => updateForm('price_currency', event.target.value)} />
                 </label>
                 <label>
-                  Customer PO number
-                  <input name="customer_po_number" value={form.customer_po_number} onChange={(event) => updateForm('customer_po_number', event.target.value)} />
-                </label>
-                <label>
                   Warehouse name
-                  <input name="warehouse_name" value={form.warehouse_name} onChange={(event) => updateForm('warehouse_name', event.target.value)} />
-                </label>
-                <label>
-                  Total containers
-                  <input type="number" step="1" name="total_containers" value={form.total_containers} onChange={(event) => updateForm('total_containers', event.target.value)} />
+                  <input required={form.fulfillment_type === 'warehouse_storage'} name="warehouse_name" value={form.warehouse_name} onChange={(event) => updateForm('warehouse_name', event.target.value)} />
                 </label>
                 <label>
                   Gross weight (kg)
-                  <input type="number" step="any" name="total_gross_weight_kg" value={form.total_gross_weight_kg} onChange={(event) => updateForm('total_gross_weight_kg', event.target.value)} />
+                  <input type="number" min="0" step="any" name="gross_weight_kg" value={form.gross_weight_kg} onChange={(event) => updateForm('gross_weight_kg', event.target.value)} />
                 </label>
                 <label>
-                  Total CBM
-                  <input type="number" step="any" name="total_cbm" value={form.total_cbm} onChange={(event) => updateForm('total_cbm', event.target.value)} />
-                </label>
-                <label className="checkbox-field">
-                  <input type="checkbox" checked={form.client_purchased} onChange={(event) => updateForm('client_purchased', event.target.checked)} />
-                  Client purchased
+                  CBM
+                  <input type="number" min="0" step="any" name="cbm" value={form.cbm} onChange={(event) => updateForm('cbm', event.target.value)} />
                 </label>
                 <label className="notes-field">
                   Notes
