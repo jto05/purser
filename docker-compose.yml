@@ -1,0 +1,37 @@
+# Production services: the same images run locally and on AWS. On AWS,
+# Postgres is RDS, storage is S3, and config comes from the environment
+# (SSM Parameter Store); locally, docker-compose.local.yml adds stand-ins.
+#
+#   make prod-up     # base + local override, https://localhost
+name: transitlog-prod
+
+services:
+  api:
+    build: ./backend
+    image: transitlog-api:local
+    env_file: .env.prod
+    restart: unless-stopped
+    # The API drains in-flight requests for up to 20s on SIGTERM.
+    stop_grace_period: 25s
+    expose: ["8080"]
+
+  web:
+    build: ./frontend
+    image: transitlog-web:local
+    env_file: .env.prod
+    environment:
+      API_UPSTREAM: api:8080
+    ports:
+      - "${WEB_HTTP_PORT:-80}:80"
+      - "${WEB_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data # certificates
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

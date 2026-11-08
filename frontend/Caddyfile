@@ -1,0 +1,27 @@
+# SITE_ADDRESS: "localhost" for local runs (Caddy issues a local
+# certificate), the real domain on AWS (Let's Encrypt). API_UPSTREAM is the
+# API container's address.
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM:api:8080}
+	}
+	handle /healthz {
+		reverse_proxy {$API_UPSTREAM:api:8080}
+	}
+
+	# Single-page app: unknown paths fall back to index.html.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
