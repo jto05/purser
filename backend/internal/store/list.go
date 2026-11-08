@@ -17,16 +17,16 @@ import (
 // never reaches the query as anything but a value bound via a placeholder,
 // and column identifiers are only ever looked up through this map.
 var sortableColumns = map[string]string{
-	"bol_number":   "bol_number",
-	"item_product": "item_product",
-	"mill":         "mill",
-	"price":        "price",
-	"destination":  "destination",
-	"order_date":   "order_date",
-	"eta":          "eta",
-	"status":       "status",
-	"created_at":   "created_at",
-	"updated_at":   "updated_at",
+	"container_number": "container_number",
+	"bol_number":       "bol_number",
+	"mill":             "mill",
+	"price":            "price",
+	"destination":      "destination",
+	"order_date":       "order_date",
+	"eta":              "eta",
+	"status":           "status",
+	"created_at":       "created_at",
+	"updated_at":       "updated_at",
 }
 
 type filterColumn struct {
@@ -39,6 +39,7 @@ type filterColumn struct {
 
 // filterableColumns is the equivalent allowlist for equality filters in WHERE.
 var filterableColumns = map[string]filterColumn{
+	"bol_number":       {col: "bol_number"},
 	"status":           {col: "status"},
 	"fulfillment_type": {col: "fulfillment_type"},
 	"mill":             {col: "mill", foldCase: true},
@@ -62,11 +63,14 @@ func ValidSortKey(key string) bool {
 	return ok
 }
 
-// searchExpr must match the idx_shipments_search index expression in
-// database/migrations exactly — otherwise Postgres can't use the trigram
-// index and falls back to a sequential scan.
-const searchExpr = `(bol_number || ' ' || item_product || ' ' || mill || ' ' || destination || ' ' || ` +
-	`notes || ' ' || coalesce(customer_po_number, ''))`
+// searchExpr and packageSearchExpr must match the idx_shipments_search and
+// idx_packages_search index expressions in database/migrations exactly —
+// otherwise Postgres can't use the trigram indexes and falls back to
+// sequential scans.
+const (
+	searchExpr        = `(container_number || ' ' || bol_number || ' ' || mill || ' ' || destination || ' ' || notes)`
+	packageSearchExpr = `(coalesce(pack_number, '') || ' ' || coalesce(customer_po_number, ''))`
+)
 
 // ListParams is a validated list/search request.
 type ListParams struct {
@@ -113,7 +117,12 @@ func buildWhere(p ListParams) (string, []any) {
 	}
 
 	if p.Query != "" {
-		clauses = append(clauses, fmt.Sprintf("%s ILIKE %s", searchExpr, arg("%"+escapeLike(p.Query)+"%")))
+		// A UNION (rather than OR EXISTS) lets each side use its own
+		// trigram index: container fields, or any pack's number or PO.
+		pattern := arg("%" + escapeLike(p.Query) + "%")
+		clauses = append(clauses, fmt.Sprintf(
+			"id IN (SELECT id FROM shipments WHERE %s ILIKE %s UNION SELECT shipment_id FROM packages WHERE %s ILIKE %s)",
+			searchExpr, pattern, packageSearchExpr, pattern))
 	}
 
 	dateRange := func(col string, from, to domain.Date) {

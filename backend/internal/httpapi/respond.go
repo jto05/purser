@@ -53,9 +53,9 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, ve.Msg)
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "shipment not found")
-	case errors.Is(err, store.ErrDuplicateBOL):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrPackageNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrDuplicateContainer), errors.Is(err, store.ErrDuplicatePack):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrStale):
 		writeError(w, http.StatusPreconditionFailed, err.Error())

@@ -11,9 +11,10 @@ import (
 	"transitlog/backend/internal/testdb"
 )
 
-// TestSearchUsesTrigramIndex guards the contract between searchExpr and the
-// idx_shipments_search expression in database/migrations: if they drift
-// apart, search silently degrades to a sequential scan.
+// TestSearchUsesTrigramIndex guards the contract between searchExpr /
+// packageSearchExpr and the idx_shipments_search / idx_packages_search
+// expressions in database/migrations: if they drift apart, search silently
+// degrades to a sequential scan.
 func TestSearchUsesTrigramIndex(t *testing.T) {
 	pool := testdb.New(t, "store_test")
 	listSQL, _, args, err := buildListQuery(ListParams{Query: "birch", PageSize: 50})
@@ -45,7 +46,9 @@ func TestSearchUsesTrigramIndex(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plan.String(), "idx_shipments_search") {
-		t.Errorf("search predicate does not use idx_shipments_search:\n%s", plan.String())
+	for _, idx := range []string{"idx_shipments_search", "idx_packages_search"} {
+		if !strings.Contains(plan.String(), idx) {
+			t.Errorf("search predicate does not use %s:\n%s", idx, plan.String())
+		}
 	}
 }

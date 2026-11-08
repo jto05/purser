@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,32 +20,34 @@ import (
 )
 
 // shipmentColumns and scanShipment are the single place the shipments column
-// order is written down; every SELECT/RETURNING uses both together.
-const shipmentColumns = `id, bol_number, item_product, mill, price, price_currency, destination,
-	order_date, eta, status, client_purchased, customer_po_number,
-	fulfillment_type, warehouse_name, notes, total_containers,
-	total_gross_weight_kg, total_cbm, created_at, updated_at`
+// order is written down; every SELECT/RETURNING uses both together. The two
+// subqueries compute package_count and purchased_count from packages.
+const shipmentColumns = `id, container_number, bol_number, mill, price, price_currency, destination,
+	order_date, eta, status, fulfillment_type, warehouse_name, notes,
+	gross_weight_kg, cbm,
+	(SELECT count(*) FROM packages p WHERE p.shipment_id = shipments.id),
+	(SELECT count(*) FROM packages p WHERE p.shipment_id = shipments.id AND p.customer_po_number IS NOT NULL),
+	created_at, updated_at`
 
 // scanShipment reads one row selected with shipmentColumns into a Shipment.
 func scanShipment(row pgx.Row) (domain.Shipment, error) {
 	var sh domain.Shipment
 	err := row.Scan(
-		&sh.ID, &sh.BolNumber, &sh.ItemProduct, &sh.Mill, &sh.Price, &sh.PriceCurrency,
-		&sh.Destination, &sh.OrderDate, &sh.ETA, &sh.Status, &sh.ClientPurchased,
-		&sh.CustomerPONumber, &sh.FulfillmentType, &sh.WarehouseName, &sh.Notes,
-		&sh.TotalContainers, &sh.TotalGrossWeightKg, &sh.TotalCBM, &sh.CreatedAt, &sh.UpdatedAt,
+		&sh.ID, &sh.ContainerNumber, &sh.BolNumber, &sh.Mill, &sh.Price, &sh.PriceCurrency,
+		&sh.Destination, &sh.OrderDate, &sh.ETA, &sh.Status, &sh.FulfillmentType,
+		&sh.WarehouseName, &sh.Notes, &sh.GrossWeightKg, &sh.CBM,
+		&sh.PackageCount, &sh.PurchasedCount, &sh.CreatedAt, &sh.UpdatedAt,
 	)
 	return sh, err
 }
 
 // inputArgs returns ShipmentInput fields in the column order used by the
-// INSERT and UPDATE statements below ($1..$17).
+// INSERT and UPDATE statements below ($1..$14).
 func inputArgs(in domain.ShipmentInput) []any {
 	return []any{
-		in.BolNumber, in.ItemProduct, in.Mill, in.Price, in.PriceCurrency, in.Destination,
-		in.OrderDate, in.ETA, in.Status, in.ClientPurchased, in.CustomerPONumber,
-		in.FulfillmentType, in.WarehouseName, in.Notes, in.TotalContainers,
-		in.TotalGrossWeightKg, in.TotalCBM,
+		in.ContainerNumber, in.BolNumber, in.Mill, in.Price, in.PriceCurrency, in.Destination,
+		in.OrderDate, in.ETA, in.Status, in.FulfillmentType, in.WarehouseName, in.Notes,
+		in.GrossWeightKg, in.CBM,
 	}
 }
 
@@ -141,11 +144,10 @@ func (s *Shipments) Get(ctx context.Context, id uuid.UUID) (domain.Shipment, err
 func (s *Shipments) Create(ctx context.Context, in domain.ShipmentInput) (domain.Shipment, error) {
 	sh, err := scanShipment(s.db.QueryRow(ctx, `
 		INSERT INTO shipments (
-			bol_number, item_product, mill, price, price_currency, destination,
-			order_date, eta, status, client_purchased, customer_po_number,
-			fulfillment_type, warehouse_name, notes, total_containers,
-			total_gross_weight_kg, total_cbm
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+			container_number, bol_number, mill, price, price_currency, destination,
+			order_date, eta, status, fulfillment_type, warehouse_name, notes,
+			gross_weight_kg, cbm
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		RETURNING `+shipmentColumns,
 		inputArgs(in)...,
 	))
@@ -163,11 +165,10 @@ func (s *Shipments) Update(ctx context.Context, id uuid.UUID, in domain.Shipment
 	args := append(inputArgs(in), id, ifUnmodifiedSince)
 	sh, err := scanShipment(s.db.QueryRow(ctx, `
 		UPDATE shipments SET
-			bol_number = $1, item_product = $2, mill = $3, price = $4, price_currency = $5,
-			destination = $6, order_date = $7, eta = $8, status = $9, client_purchased = $10,
-			customer_po_number = $11, fulfillment_type = $12, warehouse_name = $13, notes = $14,
-			total_containers = $15, total_gross_weight_kg = $16, total_cbm = $17
-		WHERE id = $18 AND ($19::timestamptz IS NULL OR updated_at = $19)
+			container_number = $1, bol_number = $2, mill = $3, price = $4, price_currency = $5,
+			destination = $6, order_date = $7, eta = $8, status = $9, fulfillment_type = $10,
+			warehouse_name = $11, notes = $12, gross_weight_kg = $13, cbm = $14
+		WHERE id = $15 AND ($16::timestamptz IS NULL OR updated_at = $16)
 		RETURNING `+shipmentColumns,
 		args...,
 	))
@@ -188,8 +189,8 @@ func (s *Shipments) Update(ctx context.Context, id uuid.UUID, in domain.Shipment
 }
 
 // Delete removes the shipment with the given id, or returns ErrNotFound.
-// Its attachment rows are removed by ON DELETE CASCADE; the S3 objects
-// they point to are not.
+// Its package and attachment rows are removed by ON DELETE CASCADE; the S3
+// objects attachments point to are not.
 func (s *Shipments) Delete(ctx context.Context, id uuid.UUID) error {
 	cmd, err := s.db.Exec(ctx, `DELETE FROM shipments WHERE id = $1`, id)
 	if err != nil {
@@ -228,4 +229,90 @@ func (s *Shipments) DistinctValues(ctx context.Context, key string) ([]string, e
 		return nil, fmt.Errorf("distinct %s: %w", col, err)
 	}
 	return values, nil
+}
+
+// PackLine is one line of a packing list: Count identical packs.
+type PackLine struct {
+	domain.PackageInput
+	Count int
+}
+
+// CreateWithPackages inserts a shipment and all of its packs in one
+// transaction, so a packing list is either recorded completely or not at
+// all. in and every line must already be Normalize()d. The returned
+// shipment's counts include the new packs.
+func (s *Shipments) CreateWithPackages(ctx context.Context, in domain.ShipmentInput, lines []PackLine) (domain.Shipment, []domain.Package, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
+
+	sh, err := scanShipment(tx.QueryRow(ctx, `
+		INSERT INTO shipments (
+			container_number, bol_number, mill, price, price_currency, destination,
+			order_date, eta, status, fulfillment_type, warehouse_name, notes,
+			gross_weight_kg, cbm
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		RETURNING `+shipmentColumns,
+		inputArgs(in)...,
+	))
+	if err != nil {
+		return domain.Shipment{}, nil, translate(err)
+	}
+
+	pkgs := []domain.Package{}
+	for _, line := range lines {
+		created, err := createPackages(ctx, tx, sh.ID, line.PackageInput, line.Count)
+		if err != nil {
+			return domain.Shipment{}, nil, err
+		}
+		pkgs = append(pkgs, created...)
+	}
+
+	// Re-read so package_count/purchased_count reflect the inserted packs.
+	sh, err = scanShipment(tx.QueryRow(ctx, `SELECT `+shipmentColumns+` FROM shipments WHERE id = $1`, sh.ID))
+	if err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("reload shipment: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Shipment{}, nil, fmt.Errorf("commit: %w", err)
+	}
+	return sh, pkgs, nil
+}
+
+// BOLUpdate is a change applied to every container on one BoL. Nil fields
+// are left alone; SetETA with a zero ETA clears it.
+type BOLUpdate struct {
+	Status *domain.Status
+	SetETA bool
+	ETA    domain.Date
+}
+
+// UpdateByBOL applies u to every shipment with the given bol_number in one
+// statement and returns how many changed, or ErrNotFound if none match.
+func (s *Shipments) UpdateByBOL(ctx context.Context, bolNumber string, u BOLUpdate) (int64, error) {
+	// Fixed fragments only; values are always placeholders.
+	sets := []string{}
+	args := []any{bolNumber}
+	if u.Status != nil {
+		args = append(args, *u.Status)
+		sets = append(sets, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if u.SetETA {
+		args = append(args, u.ETA)
+		sets = append(sets, fmt.Sprintf("eta = $%d", len(args)))
+	}
+	if len(sets) == 0 {
+		return 0, &domain.ValidationError{Msg: "nothing to update"}
+	}
+	cmd, err := s.db.Exec(ctx,
+		"UPDATE shipments SET "+strings.Join(sets, ", ")+" WHERE bol_number = $1", args...)
+	if err != nil {
+		return 0, translate(err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return 0, ErrNotFound
+	}
+	return cmd.RowsAffected(), nil
 }

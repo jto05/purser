@@ -83,14 +83,16 @@ func TestBuildListQueryFiltersAreDeterministic(t *testing.T) {
 	}
 
 	// Filter keys are applied in sorted order: mill, then status.
-	wantWhere := "WHERE lower(mill) = ANY($1) AND status = ANY($2) AND " + searchExpr + " ILIKE $3 AND eta >= $4"
+	wantWhere := "WHERE lower(mill) = ANY($1) AND status = ANY($2) AND " +
+		"id IN (SELECT id FROM shipments WHERE " + searchExpr + " ILIKE $3 " +
+		"UNION SELECT shipment_id FROM packages WHERE " + packageSearchExpr + " ILIKE $3) AND eta >= $4"
 	if !strings.Contains(first, wantWhere) {
 		t.Errorf("list SQL missing expected WHERE.\n got: %s\nwant: %s", first, wantWhere)
 	}
 	if !strings.Contains(first, "ORDER BY price DESC NULLS LAST, id ASC LIMIT 10 OFFSET 20") {
 		t.Errorf("unexpected ORDER/LIMIT: %s", first)
 	}
-	if got := firstArgs[0]; !reflect.DeepEqual(got, []string{"Example Mill A"}) {
+	if got := firstArgs[0]; !reflect.DeepEqual(got, []string{"example mill a"}) {
 		t.Errorf("mill arg not lowercased: %v", got)
 	}
 	if got := firstArgs[2]; got != `%50\%%` {

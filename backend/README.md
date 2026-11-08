@@ -17,8 +17,8 @@ Go API for the TransitLog shipments tracker. See [`../docs/ARCHITECTURE.md`](../
 ```
 cmd/api/main.go              entrypoint: loads config, wires dependencies, starts the HTTP server
 internal/config               env var loading (internal/config/config.go)
-internal/domain                Shipment/ShipmentInput/Attachment structs, enums, validation (Normalize), the custom Date type
-internal/store                 every SQL query: shipments repository, list/search query builder, Postgres error translation
+internal/domain                Shipment/Package/Attachment types, enums, validation (Normalize), the custom Date type
+internal/store                 every SQL query: shipments and packages, list/search query builder, Postgres error translation
 internal/httpapi               chi router + HTTP handlers (parse → validate → call store → encode); no SQL here
 internal/storage               S3 client wrapper (upload, delete, presigned download URLs)
 internal/testdb                integration-test helper: fresh, migrated schema per test package
@@ -57,13 +57,13 @@ All config is env vars, loaded in `internal/config/config.go` — nothing is har
 
 Defined by [`../database/migrations/`](../database/migrations/) — see [`../database/README.md`](../database/README.md) for the ownership boundary and rules for schema changes. The API depends on these tables directly, so schema changes there can break queries here:
 
-- **`shipments`** — one row per Bill of Lading. See `internal/domain/shipment.go` for the full field list; notable choices:
-  - `status`: `ordered` / `in_transit` / `arrived_port` / `delivered` (richer than the SRS's binary flag — see ARCHITECTURE.md §1)
-  - `fulfillment_type` (`client_pickup` / `warehouse_storage`) + `warehouse_name`: split out after the client confirmed they run **three separate warehouses**, so a single boolean couldn't say which one
-  - `order_date`/`eta` are Postgres `date` columns, mapped to a custom `domain.Date` type (see [Gotcha: dates](#gotcha-dates-are-not-timetime) below) — not `time.Time`
-  - a `pg_trgm` GIN index over `bol_number`, `item_product`, `mill`, `destination`, `notes` and `customer_po_number` backs the free-text search. The backend's `searchExpr` (`internal/store/list.go`) must match the index expression exactly, and `TestSearchUsesTrigramIndex` fails if they drift
+- **`shipments`** — one row per **container** (`container_number` unique). Several containers usually share one `bol_number`. See `internal/domain/shipment.go`; notable choices:
+  - `status`: `ordered` / `in_transit` / `arrived_port` / `delivered`
+  - `fulfillment_type` (`client_pickup` / `warehouse_storage`) + `warehouse_name`, required for warehouse storage, because the client runs three warehouses
+  - `order_date`/`eta` are Postgres `date` columns, mapped to `domain.Date` (see [Gotcha: dates](#gotcha-dates-are-not-timetime))
   - `updated_at` is maintained by a DB trigger, not by the API
-  - a CHECK requires `warehouse_name` whenever `fulfillment_type = warehouse_storage`
+- **`packages`** — one row per **physical pack** in a container (`ON DELETE CASCADE`). `customer_po_number` set means the pack is sold; there is no separate flag. `pack_number` is optional and unique within its container. See `internal/domain/package.go`.
+- Free-text search: `pg_trgm` GIN indexes on the container fields and on pack number + PO. `searchExpr` / `packageSearchExpr` (`internal/store/list.go`) must match them exactly; `TestSearchUsesTrigramIndex` fails if they drift
 - **`attachments`** — 1:N on shipments; stores only the S3 key + metadata, never file bytes
 - **`users`** / **`sessions`** — created now so the schema doesn't need a breaking migration later, but nothing in `internal/httpapi` reads or writes them yet
 
@@ -73,7 +73,7 @@ All request/response bodies are JSON. Dates are plain `"YYYY-MM-DD"` strings (no
 
 Request bodies are capped at 1 MB, and unknown fields are rejected with `400` so a typo like `bol_numbr` doesn't get silently dropped. The read-only `id`/`created_at`/`updated_at` fields are accepted and ignored, so you can PUT back an object you just fetched.
 
-**Error codes:** `400` validation/bad params · `404` no such shipment · `409` duplicate `bol_number` · `412` stale `If-Match` · `500` anything else (details are logged server-side, never returned).
+**Error codes:** `400` validation/bad params · `404` no such shipment or pack · `409` duplicate `container_number`, or a `pack_number` already used in that container · `412` stale `If-Match` · `500` anything else (details are logged server-side, never returned).
 
 ### Shipments
 
@@ -81,21 +81,24 @@ Request bodies are capped at 1 MB, and unknown fields are rejected with `400` so
 |---|---|---|
 | `GET` | `/api/shipments` | List, with sort/filter/search/pagination — see query params below |
 | `GET` | `/api/shipments/export.csv` | Same query params as the list, returned as a CSV of **every** matching row (pagination ignored) |
-| `POST` | `/api/shipments` | Create. `bol_number` required; `status` defaults to `ordered`, `fulfillment_type` defaults to `client_pickup`, `price_currency` defaults to `USD`; `warehouse_name` required for `warehouse_storage` |
+| `POST` | `/api/shipments` | Create a container. `container_number` (uppercased, spaces removed) and `bol_number` required; `status` defaults to `ordered`, `fulfillment_type` to `client_pickup`, `price_currency` to `USD`; `warehouse_name` required for `warehouse_storage`. Optional `packages` array creates its packs in the same transaction (see [Packs](#packs)) |
+| `PATCH` | `/api/shipments?bol_number=X` | Set `status` and/or `eta` on **every** container of that BoL. Body `{"status": "...", "eta": "YYYY-MM-DD" \| null}`, nothing else. Returns `{"updated": n}`; 404 if no container has that BoL |
 | `GET` | `/api/shipments/{id}` | Fetch one (404 if missing). Returns an `ETag` header |
 | `PUT` | `/api/shipments/{id}` | Full replace: omitted fields reset to defaults. Optional `If-Match: <ETag>` → `412` if someone else changed it first |
 | `PATCH` | `/api/shipments/{id}` | Partial update: only the fields you send change (`null` clears a nullable field). Always concurrency-safe; `If-Match` optional |
 | `DELETE` | `/api/shipments/{id}` | 204 on success, 404 if missing |
 
-Create, PUT and PATCH all validate through the same `ShipmentInput.Normalize()`, so they accept exactly the same values.
+Create, PUT and PATCH all validate through the same `ShipmentInput.Normalize()`, so they accept exactly the same values. Responses include read-only `package_count` and `purchased_count`; PUT/PATCH accept and ignore them, but reject `packages`.
+
+Shipment fields: `container_number`, `bol_number`, `mill`, `price`, `price_currency`, `destination`, `order_date`, `eta`, `status`, `fulfillment_type`, `warehouse_name`, `notes`, `gross_weight_kg`, `cbm`, plus read-only `id`, `package_count`, `purchased_count`, `created_at`, `updated_at`.
 
 **List query params** (`GET /api/shipments`):
 
-- `sort` — one of `bol_number`, `item_product`, `mill`, `price`, `destination`, `order_date`, `eta`, `status`, `created_at`, `updated_at` (default `eta`). Anything else → `400`. Rows with a null sort value always come last, and `id` breaks ties so pages never repeat or skip rows.
+- `sort` — one of `container_number`, `bol_number`, `mill`, `price`, `destination`, `order_date`, `eta`, `status`, `created_at`, `updated_at` (default `eta`). Anything else → `400`. Rows with a null sort value always come last, and `id` breaks ties so pages never repeat or skip rows.
 - `dir` — `asc` or `desc` (default `asc`); anything else → `400`
-- `status`, `fulfillment_type`, `mill`, `destination`, `warehouse_name` — equality filters, combinable (AND'd). Each accepts several values, OR'd together: `?status=ordered,in_transit` or `?status=ordered&status=in_transit`. `mill`/`destination`/`warehouse_name` are case-insensitive.
+- `bol_number`, `status`, `fulfillment_type`, `mill`, `destination`, `warehouse_name` — equality filters, combinable (AND'd). Each accepts several values, OR'd together: `?status=ordered,in_transit` or `?status=ordered&status=in_transit`. `mill`/`destination`/`warehouse_name` are case-insensitive.
 - `eta_from`, `eta_to`, `order_date_from`, `order_date_to` — inclusive `YYYY-MM-DD` date bounds
-- `q` — free-text substring search (`ILIKE`, trigram-indexed) across BoL number, product, mill, destination, notes and customer PO. `%` and `_` match literally.
+- `q` — free-text substring search (`ILIKE`, trigram-indexed) across container number, BoL number, mill, destination and notes, **or** any of the container's pack numbers and customer POs. `%` and `_` match literally.
 - `page` (default 1), `page_size` (default 50, max 200); out-of-range values → `400`
 
 Response:
@@ -106,7 +109,35 @@ Response:
 
 `total` counts all matches, not just this page.
 
-**Security note:** `sort`/filter keys are matched against a fixed Go map (`sortableColumns`/`filterableColumns` in `internal/httpapi/shipments.go`) before ever reaching SQL — this, not a query-builder library, is the actual injection defense (see ARCHITECTURE.md §2 for why). Values always go through pgx placeholders. Covered by `TestBuildListQueryUnknownSort` and the integration tests.
+**Security note:** `sort`/filter keys are matched against a fixed Go map (`sortableColumns`/`filterableColumns` in `internal/store/list.go`) before ever reaching SQL — this, not a query-builder library, is the actual injection defense (see ARCHITECTURE.md §2 for why). Values always go through pgx placeholders. Covered by `TestBuildListQueryUnknownSort` and the integration tests.
+
+### Packs
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/shipments/{id}/packages` | Every pack in the container (404 if the container doesn't exist) |
+| `POST` | `/api/shipments/{id}/packages` | Create packs. Body is a pack plus optional `count` (default 1, max 1000) to create that many identical packs; `pack_number` only allowed when `count` is 1. Returns 201 with the created packs |
+| `GET` | `/api/packages/{id}` | One pack |
+| `PUT` | `/api/packages/{id}` | Full replace. Optional `shipment_id` moves the pack to another container. Read-only `id`/`purchased`/timestamps are accepted and ignored |
+| `DELETE` | `/api/packages/{id}` | 204, or 404 |
+| `POST` | `/api/packages/assign-po` | `{"package_ids": [...], "customer_po_number": "PO-123" \| null}` — sell (or, with `null`, un-sell) the listed packs in one transaction. The PO key is required. All-or-nothing: any unknown id → 404 and nothing changes. Returns `{"updated": n}` |
+
+Pack fields: `pack_number`, `product`, `grade` (verbatim, e.g. `II/II (BB/BB)`), `surface`, `width_mm`, `length_mm`, `thickness_mm`, `quantity` (sheets, required, > 0), `volume_m3`, `weight_kg`, `customer_po_number`, plus read-only `id`, `shipment_id`, `purchased`, `created_at`, `updated_at`. Measurements must be > 0 when set.
+
+A whole packing list in one request — the container and every pack are created together or not at all:
+
+```json
+POST /api/shipments
+{
+  "container_number": "XYZU3333330", "bol_number": "BOL0000003", "mill": "Example Mill A",
+  "packages": [
+    {"thickness_mm": 12, "width_mm": 1525, "length_mm": 1525, "quantity": 33, "count": 31},
+    {"pack_number": "P0000001", "thickness_mm": 15, "quantity": 26, "weight_kg": 810}
+  ]
+}
+```
+
+The 201 response is the shipment plus a `packages` array of everything created. Validation errors name the line, e.g. `packages[1]: quantity ...`.
 
 ### Meta (typeahead endpoints)
 
@@ -132,7 +163,18 @@ This covers shipments CRUD, list/search and CSV export. Not yet built (see ARCHI
 
 - **Attachment endpoints** — `internal/storage/s3.go` has a working upload/delete/presigned-download wrapper, but no HTTP handlers wire it to `/api/shipments/{id}/attachments` yet
 - **Auth** — `users`/`sessions` tables exist; no `/api/auth/login`, `/api/auth/logout`, or session-checking middleware yet. The API is currently fully open — do not deploy it anywhere reachable before this lands
-- **`containers` child table** — deliberately deferred per ARCHITECTURE.md (client wasn't sure it's needed day-to-day)
+- **Document ingestion** — designed in [`../docs/INGESTION.md`](../docs/INGESTION.md), not built
+
+## Changes for the frontend
+
+Migration 0003 changed the API. `frontend/src/App.tsx` needs these updates:
+
+- **Removed fields** (now rejected with 400): `item_product`, `client_purchased`, `customer_po_number`, `total_containers`, `total_gross_weight_kg`, `total_cbm`.
+- **New/renamed fields on shipments:** `container_number` (required), `gross_weight_kg`, `cbm`, and read-only `package_count`, `purchased_count`.
+- **409** now means a duplicate `container_number`; `bol_number` repeats across containers.
+- **Packs** have their own endpoints ([Packs](#packs)). Product, grade, size and customer PO live there. Sell packs with `POST /api/packages/assign-po`.
+- **Filter one BoL** with `?bol_number=`, and update its status/ETA with `PATCH /api/shipments?bol_number=`.
+- Unchanged gaps from before: read the list envelope's `items`, treat `price` as a string, sort/page on the server, send `If-Match`.
 
 ## Testing
 
@@ -152,7 +194,8 @@ make run &
 
 curl http://localhost:8080/healthz
 curl "http://localhost:8080/api/shipments?sort=eta&status=in_transit,ordered&q=birch"
-curl -o shipments.csv "http://localhost:8080/api/shipments/export.csv?mill=Example Mill A"
+curl -o shipments.csv "http://localhost:8080/api/shipments/export.csv?mill=example%20mill%20a"
+curl "http://localhost:8080/api/shipments?bol_number=BOL0000001"
 ```
 
-The two real sample BoLs in [`../docs/reference/`](../docs/reference/) (`BOL00000010900.pdf`, `BOL0000002.pdf`) are the canonical manual test fixtures — `make db-up` seeds both.
+`make db-up` seeds two sample shipments (made-up values) to test against by hand.

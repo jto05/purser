@@ -8,6 +8,7 @@ package testdb
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,6 +34,7 @@ func New(t *testing.T, schema string) *pgxpool.Pool {
 		t.Fatalf("connect: %v", err)
 	}
 	defer admin.Close(ctx)
+	ensureExtensions(t, ctx, admin)
 	ident := pgx.Identifier{schema}.Sanitize()
 	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+ident+" CASCADE; CREATE SCHEMA "+ident); err != nil {
 		t.Fatalf("create schema: %v", err)
@@ -61,6 +63,42 @@ func New(t *testing.T, schema string) *pgxpool.Pool {
 		}
 	}
 	return pool
+}
+
+// extensions are the ones the migrations need. Extensions are database-wide,
+// so they must live in public: if a migration created one while a test
+// schema was first on search_path, it would land in that schema, become
+// invisible to every other test schema, and be dropped with it.
+var extensions = []string{"pg_trgm", "pgcrypto"}
+
+// ensureExtensions installs (or moves) every extension into public before
+// any migration runs. Test packages run in parallel, so an advisory lock
+// serializes this.
+func ensureExtensions(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	const lockKey = 7_410_530 // arbitrary, unique to this helper
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+		t.Fatalf("advisory lock: %v", err)
+	}
+	defer admin.Exec(ctx, "SELECT pg_advisory_unlock($1)", lockKey) //nolint:errcheck
+
+	for _, ext := range extensions {
+		var current string
+		err := admin.QueryRow(ctx, `
+			SELECT n.nspname FROM pg_extension e
+			JOIN pg_namespace n ON n.oid = e.extnamespace
+			WHERE e.extname = $1`, ext).Scan(&current)
+		ident := pgx.Identifier{ext}.Sanitize()
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			_, err = admin.Exec(ctx, "CREATE EXTENSION "+ident+" SCHEMA public")
+		case err == nil && current != "public":
+			_, err = admin.Exec(ctx, "ALTER EXTENSION "+ident+" SET SCHEMA public")
+		}
+		if err != nil {
+			t.Fatalf("extension %s: %v", ext, err)
+		}
+	}
 }
 
 // Truncate empties every table, for a clean slate between tests.

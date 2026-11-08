@@ -27,11 +27,12 @@ The backend queries tables directly. That means **the schema is a public interfa
 
 These are the parts the API depends on most tightly — change with care:
 
-- `shipments` column names/types (scanned positionally in `backend/internal/store/shipments.go` — see ARCHITECTURE.md §6.1 for everything that must change with them)
+- `shipments` and `packages` column names/types (scanned positionally in `backend/internal/store/` — see ARCHITECTURE.md §5 for everything that must change with them)
 - `status` and `fulfillment_type` CHECK values (mirrored as Go enums in `backend/internal/domain/shipment.go`)
-- `bol_number` UNIQUE constraint
-- `idx_shipments_search` — the list endpoint's free-text search expression (mirrored verbatim as `searchExpr` in `backend/internal/store/list.go`; `TestSearchUsesTrigramIndex` fails if they drift)
-- `shipments_set_updated_at` trigger — the backend relies on it to maintain `updated_at`
+- Constraint names `shipments_container_number_key`, `packages_shipment_id_pack_number_key`, `packages_shipment_id_fkey` — matched in `backend/internal/store/errors.go` to return 409/404
+- `bol_number` is deliberately **not** unique (one BoL covers several containers)
+- `idx_shipments_search` and `idx_packages_search` — the free-text search expressions (mirrored verbatim as `searchExpr` / `packageSearchExpr` in `backend/internal/store/list.go`; `TestSearchUsesTrigramIndex` fails if they drift)
+- `shipments_set_updated_at` / `packages_set_updated_at` triggers — the backend relies on them to maintain `updated_at` (shipment ETags depend on it)
 - `order_date`/`eta` being `date` (not `timestamptz`)
 
 ## Commands
@@ -45,7 +46,7 @@ Run from this directory. Requires Docker.
 | `make migrate-down` | Revert exactly one migration |
 | `make migrate-version` | Show the current migration version |
 | `make migrate-new name=add_containers_table` | Create the next numbered `.up.sql`/`.down.sql` pair |
-| `make seed` | Load dev sample data (the two real BoLs from `docs/reference/`); idempotent |
+| `make seed` | Load dev sample data (made up: 5 containers on 3 BoLs, with packs); idempotent |
 | `make reset` | Wipe the local DB volume, then up + migrate + seed |
 | `make psql` | Open a psql shell |
 | `make check` | Clean-DB round trip: up → down all → up → seed. Run before opening a PR |
