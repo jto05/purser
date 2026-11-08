@@ -1,8 +1,15 @@
 # TransitLog Architecture
 
-TransitLog tracks plywood shipments for an import business, built around the
-Bill of Lading (BoL). Each BoL becomes one searchable, sortable, editable
-shipment record, with the source PDF stored alongside it.
+TransitLog tracks plywood shipments for an import business. **Today** the
+code is built around the Bill of Lading (BoL): each BoL becomes one
+searchable, sortable, editable shipment record, with the source PDF stored
+alongside it.
+
+**Planned:** the client now works from packing lists first. The data model
+is moving to **one row per container**, with **one row per physical pack**
+inside it, and a customer PO on each pack (§4.1). Sections marked
+*planned* describe that target. Everything else describes the code as it
+is.
 
 This document is for developers working on the code. It explains how the
 pieces are structured, how they connect, and which rules hold them together.
@@ -25,7 +32,8 @@ Per-component docs go deeper:
 | React UI (table, sort, create/edit form, theme toggle) | **Early**: talks to the API but predates the current list format (see §6.3) |
 | Attachment upload/download endpoints | Not built. Schema and S3 wrapper exist |
 | Login / sessions | Not built. Schema exists. **Do not deploy the API publicly until this lands.** |
-| PDF ingestion (email → extraction → review queue) | Designed, not built (see §10) |
+| Packing-list-first model (containers + packs, per-pack customer PO) | Designed, not built (§4.1, §10) |
+| PDF ingestion (upload → extraction → review → apply) | Designed, not built (see §10) |
 | AWS deployment | Not built (target design in §9) |
 
 ---
@@ -41,7 +49,7 @@ Per-component docs go deeper:
                      │                                             (PDFs; endpoints TBD)  │
                      └───────────────────────────────────────────────────────────────────┘
 
-  planned: email ─▶ S3 inbox ─▶ extraction (Textract + Go parsers) ─▶ review queue ─▶ shipments
+  planned: upload (later: email) ─▶ S3 ─▶ extractor ─▶ validate + merge plan ─▶ review ─▶ containers + packs
 ```
 
 The repository holds three independently owned parts that meet at two
@@ -76,7 +84,7 @@ transitlog/
 ├── frontend/                Vite + React 19 + TypeScript SPA (src/App.tsx)
 ├── docs/
 │   ├── ARCHITECTURE.md      this file
-│   └── reference/           sample BoLs used to derive the data model
+│   └── reference/           sample BoLs / packing lists: kept locally, not committed (real client data)
 └── .github/workflows/       backend.yml (lint + tests), database.yml (migration round trip)
 ```
 
@@ -123,6 +131,72 @@ stored hashed, with a sliding expiry. No code reads or writes them yet.
 Migrations are applied by the `migrate` CLI as an explicit step (locally
 `make db-up`; in production a deploy step before the new API starts). The
 API binary never runs migrations.
+
+### 4.1 Planned: containers and packs (migration `0003_containers_packages`)
+
+**Why.** The client tracks inventory from **packing lists**, not BoLs. Two
+facts from real documents drive the design:
+
+- **One BoL covers several containers.** A row per BoL can't say which
+  container something is in.
+- **Customers buy packs out of a container.** A pack is a strapped bundle of
+  identical sheets, about 1 m³ and 800 kg. A container holds 30–40 packs,
+  and selling 10 of 40 must leave the other 30 available.
+
+Packing-list formats differ by mill:
+- Some list **every pack on its own row**, with a mill pack number and a weight.
+- Others group identical packs into **line items** ("40 packs × 33 sheets").
+
+```
+shipments (one row per container) 1 ──── N packages (one row per physical pack)
+          container_number UNIQUE                customer_po_number NULL = available
+          bol_number NOT unique
+```
+
+**`shipments` changes:**
+
+| Change | Reason |
+|---|---|
+| Add `container_number` text `NOT NULL UNIQUE` (existing rows backfilled `'UNKNOWN-' \|\| id`) | The new business key, ISO 6346 format (4 letters + 7 digits) |
+| Drop the `bol_number` unique constraint; keep a btree index | Many containers share one BoL. Add a `bol_number` filter |
+| Move `item_product` → `packages.product` | Product is a per-pack attribute |
+| Move `customer_po_number` → `packages` | POs are assigned per pack |
+| Drop `client_purchased` | Derived: a pack is purchased iff its PO is set |
+| Drop `total_containers` | Derived: `count(*)` per `bol_number` |
+| Rename `total_gross_weight_kg` → `gross_weight_kg`, `total_cbm` → `cbm` | Now per container |
+| Keep `mill` (name), `status`, `eta`, `order_date`, `destination`, `fulfillment_type`, `warehouse_name`, `price`, `price_currency`, `notes` | Logistics and cost are per container |
+
+**New `packages` table:**
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `shipment_id` | uuid FK → `shipments(id)` `ON DELETE CASCADE` | The container this pack is in |
+| `pack_number` | text, nullable | The mill's bundle label, when the document has one. `UNIQUE (shipment_id, pack_number)`; NULLs don't collide |
+| `product`, `grade`, `surface` | text, `''` default | Grade is kept verbatim, because notation differs by mill (`II/II (BB/BB)`, `B/BB`, …) |
+| `width_mm`, `length_mm`, `thickness_mm` | numeric, nullable, CHECK > 0 | e.g. 2440 × 1220 × 15 |
+| `quantity` | integer NOT NULL, CHECK > 0 | Sheets in the pack |
+| `volume_m3`, `weight_kg` | numeric, nullable | Only some mills report per-pack weight |
+| `customer_po_number` | text, nullable | **NULL = available.** Partial index `WHERE customer_po_number IS NOT NULL` |
+| `created_at`, `updated_at` | timestamptz | Same `set_updated_at` trigger as `shipments` |
+
+**Invariants (don't break these):**
+1. **One `packages` row = one physical pack.** Line-item input ("40 packs") is expanded into 40 rows by the API. Never store a count on a row, or selling part of it would mean splitting the row.
+2. **`container_number` is unique; `bol_number` is not.**
+3. **Purchased ⇔ `customer_po_number IS NOT NULL`.** The API returns a computed, read-only `purchased`. Don't add a boolean that can disagree with it.
+4. **Customer POs are entered by people.** Ingestion never writes them, because supplier documents don't contain them.
+
+**Planned API additions:**
+- `POST /api/shipments` with an optional `packages[]`, inserted in one transaction. One packing list = one request.
+- `GET /api/shipments/{id}/packages` lists a container's packs.
+- `POST /api/shipments/{id}/packages` takes an optional `count`, to create N identical packs.
+- `PUT` and `DELETE` on `/api/packages/{id}`.
+- `POST /api/packages/assign-po` with `{package_ids, customer_po_number}` tags the packs a customer bought; `null` un-assigns them.
+- `PATCH /api/shipments?bol_number=X` with `{status?, eta?}` updates every container on a BoL at once.
+- List rows gain `package_count` and `purchased_count`.
+
+This is a breaking change for the frontend and for the contracts in §6.1.
+Ship it with the backend changes in one PR.
 
 ---
 
@@ -317,6 +391,11 @@ Check this list when you touch any of them.
 | `order_date` / `eta` types | `domain.Date` assumes `date`, not `timestamptz` |
 | Sortable / filterable / distinct columns | The allowlists in `store/list.go` and `distinctColumns` in `store/shipments.go` |
 
+**When §4.1 lands**, these rows change:
+- `ErrDuplicateBOL` becomes `ErrDuplicateContainer`, matching `shipments_container_number_key`.
+- `searchExpr` and `idx_shipments_search` drop `item_product` / `customer_po_number` and add `container_number`. Pack PO and pack number search moves to an `EXISTS` subquery on `packages`.
+- `packages` gets its own column list and scan helper, following the same pattern as `shipmentColumns`.
+
 Schema changes follow the rules in
 [`database/README.md`](../database/README.md#rules-for-schema-changes): never
 edit a merged migration, always write a working `.down.sql`, and roll out
@@ -424,28 +503,65 @@ reachable, HTTPS enforced, no secrets in git history.
 2. **Login:** opaque session cookie (httpOnly, Secure, SameSite), backed by the `sessions` table, with a sliding 7-day expiry, revoked by deleting the row. The routes are `POST /api/auth/login` and `/logout`, plus middleware guarding `/api`. JWT was rejected: there's a single API, so it adds a revocation problem for no benefit.
 3. **Frontend:** fix the gaps in §6.3, then add server-driven filters, attachments and login.
 
-**PDF ingestion (the automation goal).** BoLs arrive by email in many
-issuer-specific layouts, so the design avoids per-format code:
+4. **Packing-list-first model (§4.1):**
+   - migration `0003_containers_packages`
+   - store, domain and handler changes
+   - the package endpoints
+   - updated seed data
+   - the API contract in `backend/README.md` for the frontend
+
+**PDF ingestion (the automation goal).** Packing lists, BoLs and waybills
+come in many mill- and forwarder-specific layouts, in several languages.
+Some have no text layer at all (outlined text, or fonts with no Unicode
+map). So the design has no per-format code:
 
 ```
-email (SES) ─▶ S3 inbox ─▶ extractor ─▶ normalize + validate ─▶ review queue ─▶ shipments
-                            │                                     (human approves / fixes
-                            └─ Textract AnalyzeDocument            low-confidence fields)
-                               (QUERIES) + Go parsers for
-                               containers, dates, PO numbers
+upload (later: email via SES)
+   │
+   ▼
+POST /api/documents ─▶ S3 + documents row (status uploaded, sha256-deduped)
+   │
+   ▼  in-process worker claims jobs with FOR UPDATE SKIP LOCKED
+extractor (interface) ─▶ structured JSON: doc type, BoL, containers, pack lines, printed totals,
+   │                      and a {source_text, page} snippet per value
+   ▼
+validate (Go) ─▶ merge plan vs DB ─▶ needs_review ─▶ human edits/approves ─▶ apply (one transaction)
 ```
 
-- **Pluggable extractor:** the extractor sits behind an internal `extract` interface, so Textract (~$15–23 per 1,000 documents) can be swapped for an LLM later.
-- **Our own checks on top of extraction:**
-  - Validating container numbers with the ISO 6346 check digit.
-  - Recomputing totals rather than trusting the printed ones. One sample BoL prints the wrong gross weight.
-  - Normalizing look-alike characters, such as a Cyrillic "РО" before PO numbers.
-  - Telling house BoLs from master BoLs.
-- **Approval first:** nothing reaches `shipments` without approval until accuracy is proven.
-- **Still to do:** a one-day spike on the reference documents will decide go or no-go before the schema work (a new migration for ingestion jobs and extracted fields).
+- **Pluggable extractor.** Extraction sits behind an internal `extract` interface. Candidates:
+  - An LLM that reads the PDF directly, e.g. the Claude API with a document block and a JSON-schema structured output. It handles scanned and text-less PDFs and any layout. Roughly $0.05–0.15 per document on a top-tier model.
+  - Textract `AnalyzeDocument` (QUERIES), about $15–23 per 1,000 documents, plus Go parsers.
+
+  A one-day spike on the reference documents measures accuracy and cost and decides between them before any schema work.
+- **Model output is lines, not packs.** An itemized row returns `pack_count = 1` with a `pack_number`; a grouped row returns `pack_count = 40`. Apply expands each line into one row per pack (§4.1 invariant 1).
+- **Our own checks on top of extraction.** Any failure becomes a warning for the reviewer and never a silent rejection.
+  - Evidence: each value must appear in its quoted snippet, and in the PDF's text layer when there is one.
+  - ISO 6346 check digit on container numbers.
+  - Pack lines must add up to the document's printed totals. Recompute rather than trust: one sample BoL prints the wrong gross weight.
+  - Volume ≈ L × W × T × sheets.
+  - Density 550–750 kg/m³ for plywood.
+  - BoL vs packing-list gross weight per container.
+  - Normalize look-alike characters (Cyrillic `Х` in `2440Х1220`, `РО` before PO numbers), decimal commas and space-separated thousands.
+  - Tell house BoLs from master BoLs.
+- **Merge rules**, matched on `container_number`, so documents can arrive in any order:
+
+  | Incoming | Container doesn't exist | Exists, no packs | Exists, has packs |
+  |---|---|---|---|
+  | Packing list | create container + packs | add packs | conflict: reviewer picks Replace or Skip |
+  | BoL / waybill | create skeleton | update BoL #, mill, ETA, status | same |
+
+  Customer POs are never written by ingestion.
+- **Document states:** `uploaded → extracting → needs_review → applied`, with `failed`, which can be retried. Unrecognized documents still go to review, as `doc_type = other`.
+- **Schema** (migration `0004_documents`):
+  - `documents`: sha256 unique, S3 key, type, status, extraction and warnings as jsonb, model, error.
+  - `document_shipments`, a link table, because one BoL describes many containers.
+  - It replaces the unused `attachments` table.
+- **Approval first, accuracy measured.** Nothing reaches `shipments` without a human applying it.
+  - Reviewer corrections are stored as the diff between the extraction and what was applied.
+  - Corrected documents become eval fixtures. They live outside the repo, because they're real client documents.
+  - Accuracy is tracked per mill or forwarder. Auto-apply for zero-warning documents is enabled per vendor only once its record is clean.
 
 **Later (Phase 2+):**
-- A `containers` child table, if per-container queries are needed.
 - `mills` / `destinations` as reference tables, if free-text drift becomes a problem.
 - An audit log.
 - Roles (viewer vs. editor).
@@ -467,7 +583,13 @@ email (SES) ─▶ S3 inbox ─▶ extractor ─▶ normalize + validate ─▶ 
 | Strict JSON decoding (unknown fields rejected, 1 MB cap) | Typos fail loudly instead of silently dropping data |
 | 4-state `status` instead of the spec's boolean | "Arrived at port, not yet collected" is a real operational state |
 | `fulfillment_type` + `warehouse_name` | The client runs three warehouses, so a boolean can't say which one |
-| Container-level detail deferred | Summary totals cover current needs. Add the child table only when it's asked for |
+| ~~Container-level detail deferred~~ → superseded (2026-11) | Replaced by the packing-list-first model below |
+| *(planned, 2026-11)* One `shipments` row per container; `bol_number` not unique | The client works from packing lists, and one BoL covers several containers |
+| *(planned)* One `packages` row per physical pack, with a customer PO per pack | Customers buy packs out of a container. Tagging rows beats splitting a "40 packs" row |
+| *(planned)* Purchased = PO set, with no boolean | One source of truth |
+| *(planned)* Sizes as numeric mm; grade as verbatim text | Sortable dimensions; grade notation differs by mill |
+| *(planned)* "Mill #" in the client's spec = mill name | Confirmed with the client |
+| *(planned)* Ingestion: extractor interface, deterministic Go validation, mandatory human apply | Formats vary by vendor and some PDFs have no text layer. Correctness comes from the checks, not from trusting the extractor |
 | Elastic Beanstalk single instance + separate RDS | Low cost and low setup effort at ~2 concurrent users, with a clear path to Fargate |
 | Session cookies, not JWT | Single API. Server-side sessions revoke cleanly |
 
