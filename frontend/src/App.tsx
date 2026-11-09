@@ -38,9 +38,11 @@ type ShipmentPackage = {
   weight_kg: number | null
   customer_po_number: string | null
   purchased: boolean
+  created_at: string
 }
 
 type PackageForm = {
+  count: string
   pack_number: string
   product: string
   grade: string
@@ -54,13 +56,14 @@ type PackageForm = {
   customer_po_number: string
 }
 
-type ShipmentSortKey = 'container_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price'
+type ShipmentSortKey = 'container_number' | 'bol_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price'
 type SortDirection = 'asc' | 'desc'
 type Theme = 'light' | 'dark'
 type PackageLoadStatus = 'loading' | 'loaded' | 'error'
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'container_number', label: 'Container number' },
+  { key: 'bol_number', label: 'BOL number' },
   { key: 'status', label: 'Status' },
   { key: 'mill', label: 'Mill' },
   { key: 'destination', label: 'Destination' },
@@ -259,6 +262,7 @@ function App() {
     setAddingPackageTo(null)
     setPackageSaveError('')
     setPackageForm({
+      count: '1',
       pack_number: shipmentPackage.pack_number ?? '',
       product: shipmentPackage.product,
       grade: shipmentPackage.grade,
@@ -277,15 +281,22 @@ function App() {
     setEditingPackage(null)
     setAddingPackageTo(shipment)
     setPackageSaveError('')
+    const packages = packagesByShipment[shipment.id] ?? []
+    const latestPackage = packages.reduce<ShipmentPackage | null>((latest, shipmentPackage) => (
+      !latest || Date.parse(shipmentPackage.created_at) > Date.parse(latest.created_at)
+        ? shipmentPackage
+        : latest
+    ), null)
     setPackageForm({
+      count: '1',
       pack_number: '',
-      product: '',
-      grade: '',
-      surface: '',
-      width_mm: '',
-      length_mm: '',
-      thickness_mm: '',
-      quantity: '1',
+      product: latestPackage?.product ?? '',
+      grade: latestPackage?.grade ?? '',
+      surface: latestPackage?.surface ?? '',
+      width_mm: latestPackage?.width_mm == null ? '' : String(latestPackage.width_mm),
+      length_mm: latestPackage?.length_mm == null ? '' : String(latestPackage.length_mm),
+      thickness_mm: latestPackage?.thickness_mm == null ? '' : String(latestPackage.thickness_mm),
+      quantity: latestPackage ? String(latestPackage.quantity) : '1',
       volume_m3: '',
       weight_kg: '',
       customer_po_number: '',
@@ -318,6 +329,9 @@ function App() {
       weight_kg: optionalNumber(packageForm.weight_kg),
       customer_po_number: packageForm.customer_po_number || null,
     }
+    const requestBody = editingPackage
+      ? payload
+      : { ...payload, count: Number(packageForm.count) }
 
     try {
       const response = await fetch(
@@ -327,7 +341,7 @@ function App() {
         {
         method: editingPackage ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestBody),
         },
       )
       if (!response.ok) {
@@ -528,6 +542,7 @@ function App() {
                       }}
                     >
                       <td className="container-number">{shipment.container_number}</td>
+                      <td>{shipment.bol_number}</td>
                       <td>
                         <span className={`status status-${shipment.status}`}>
                           {shipment.status.replaceAll('_', ' ')}
@@ -557,13 +572,9 @@ function App() {
                     </tr>
                     {isExpanded && (
                       <tr className="shipment-notes-row">
-                        <td id={`shipment-notes-${shipment.id}`} colSpan={7}>
+                        <td id={`shipment-notes-${shipment.id}`} colSpan={8}>
                           <div className="shipment-notes-content">
                             <dl className="shipment-extra-details">
-                              <div>
-                                <dt>BOL Number</dt>
-                                <dd>{shipment.bol_number}</dd>
-                              </div>
                               <div>
                                 <dt>Packages</dt>
                                 <dd>{shipment.package_count}</dd>
@@ -823,9 +834,26 @@ function App() {
 
             <form className="edit-form" onSubmit={savePackage}>
               <div className="edit-fields">
+                {addingPackageTo && (
+                  <label>
+                    Number of packages
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      max="1000"
+                      step="1"
+                      value={packageForm.count}
+                      onChange={(event) => updatePackageForm('count', event.target.value)}
+                    />
+                  </label>
+                )}
                 <label>
                   Pack number
-                  <input value={packageForm.pack_number} onChange={(event) => updatePackageForm('pack_number', event.target.value)} />
+                  <input
+                    value={packageForm.pack_number}
+                    onChange={(event) => updatePackageForm('pack_number', event.target.value)}
+                  />
                 </label>
                 <label>
                   Product
