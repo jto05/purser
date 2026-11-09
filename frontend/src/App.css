@@ -298,6 +298,7 @@
 .edit-button,
 .cancel-button,
 .save-button,
+.delete-button,
 .dialog-close {
   min-height: 36px;
   padding: 7px 12px;
@@ -313,6 +314,17 @@
 .edit-button:hover,
 .cancel-button:hover {
   border-color: var(--shipment-heading);
+}
+
+.delete-button {
+  margin-right: auto;
+  border-color: #b42318;
+  color: #b42318;
+}
+
+.delete-button:hover:not(:disabled) {
+  background: #b42318;
+  color: #fff;
 }
 
 .shipment-table tbody .shipment-row:hover .edit-button {
@@ -459,6 +471,7 @@
 .edit-button:disabled,
 .cancel-button:disabled,
 .save-button:disabled,
+.delete-button:disabled,
 .dialog-close:disabled {
   cursor: wait;
   opacity: 0.65;

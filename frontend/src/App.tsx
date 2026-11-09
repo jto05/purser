@@ -125,11 +125,13 @@ function App() {
   const [isCreating, setIsCreating] = useState(false)
   const [form, setForm] = useState<ShipmentForm | null>(null)
   const [saving, setSaving] = useState(false)
+  const [deletingShipment, setDeletingShipment] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [editingPackage, setEditingPackage] = useState<ShipmentPackage | null>(null)
   const [packageForm, setPackageForm] = useState<PackageForm | null>(null)
   const [addingPackageTo, setAddingPackageTo] = useState<Shipment | null>(null)
   const [savingPackage, setSavingPackage] = useState(false)
+  const [deletingPackage, setDeletingPackage] = useState(false)
   const [packageSaveError, setPackageSaveError] = useState('')
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
   const [packagesByShipment, setPackagesByShipment] = useState<Record<string, ShipmentPackage[]>>({})
@@ -461,6 +463,81 @@ function App() {
     }
   }
 
+  async function deleteShipment() {
+    if (!editingShipment) return
+    const shipment = editingShipment
+    if (!window.confirm(`Delete container ${shipment.container_number} and all of its packages? This action cannot be undone.`)) {
+      return
+    }
+
+    setDeletingShipment(true)
+    setSaveError('')
+    try {
+      const response = await fetch(`/api/shipments/${shipment.id}/`, { method: 'DELETE' })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error ?? `Request failed (${response.status})`)
+      }
+
+      setShipments((current) => current.filter((item) => item.id !== shipment.id))
+      setShipmentTotal((current) => Math.max(0, current - 1))
+      setExpandedShipmentId((current) => current === shipment.id ? null : current)
+      setPackagesByShipment((current) => {
+        const { [shipment.id]: _packages, ...remaining } = current
+        return remaining
+      })
+      setEditingShipment(null)
+      setForm(null)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to delete shipment')
+    } finally {
+      setDeletingShipment(false)
+    }
+  }
+
+  async function deletePackage() {
+    if (!editingPackage) return
+    const shipmentPackage = editingPackage
+    const packLabel = shipmentPackage.pack_number || shipmentPackage.id
+    if (!window.confirm(`Delete package ${packLabel}? This action cannot be undone.`)) {
+      return
+    }
+
+    setDeletingPackage(true)
+    setPackageSaveError('')
+    try {
+      const response = await fetch(`/api/packages/${shipmentPackage.id}/`, { method: 'DELETE' })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error ?? `Request failed (${response.status})`)
+      }
+
+      setPackagesByShipment((current) => ({
+        ...current,
+        [shipmentPackage.shipment_id]: (current[shipmentPackage.shipment_id] ?? [])
+          .filter((item) => item.id !== shipmentPackage.id),
+      }))
+      setShipments((current) => current.map((shipment) => (
+        shipment.id === shipmentPackage.shipment_id
+          ? {
+              ...shipment,
+              package_count: Math.max(0, shipment.package_count - 1),
+              purchased_count: Math.max(
+                0,
+                shipment.purchased_count - Number(shipmentPackage.purchased),
+              ),
+            }
+          : shipment
+      )))
+      setEditingPackage(null)
+      setPackageForm(null)
+    } catch (err) {
+      setPackageSaveError(err instanceof Error ? err.message : 'Unable to delete package')
+    } finally {
+      setDeletingPackage(false)
+    }
+  }
+
   return (
     <main className="shipments">
       <header className="shipments-header">
@@ -687,7 +764,7 @@ function App() {
 
       {(editingShipment || isCreating) && form && (
         <div className="edit-overlay" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !saving) {
+          if (event.target === event.currentTarget && !saving && !deletingShipment) {
             setEditingShipment(null)
             setIsCreating(false)
             setForm(null)
@@ -708,7 +785,7 @@ function App() {
                 type="button"
                 className="dialog-close"
                 aria-label="Close edit shipment form"
-                disabled={saving}
+                disabled={saving || deletingShipment}
                 onClick={() => { setEditingShipment(null); setIsCreating(false); setForm(null) }}
               >
                 ×
@@ -786,16 +863,26 @@ function App() {
               {saveError && <p className="form-error" role="alert">{saveError}</p>}
 
               <footer className="edit-form-actions">
+                {editingShipment && (
+                  <button
+                    type="button"
+                    className="delete-button"
+                    disabled={saving || deletingShipment}
+                    onClick={() => void deleteShipment()}
+                  >
+                    {deletingShipment ? 'Deleting…' : 'Delete shipment'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="cancel-button"
-                  disabled={saving}
+                  disabled={saving || deletingShipment}
                   onClick={() => { setEditingShipment(null); setIsCreating(false); setForm(null) }}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="save-button" disabled={saving}>
-                  {saving ? 'Saving…' : isCreating ? 'Create shipment' : 'Save changes'}
+                <button type="submit" className="save-button" disabled={saving || deletingShipment}>
+                  {saving ? 'Saving…' : deletingShipment ? 'Deleting…' : isCreating ? 'Create shipment' : 'Save changes'}
                 </button>
               </footer>
             </form>
@@ -804,7 +891,7 @@ function App() {
       )}
       {(editingPackage || addingPackageTo) && packageForm && (
         <div className="edit-overlay" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !savingPackage) {
+          if (event.target === event.currentTarget && !savingPackage && !deletingPackage) {
             setEditingPackage(null)
             setAddingPackageTo(null)
             setPackageForm(null)
@@ -825,7 +912,7 @@ function App() {
                 type="button"
                 className="dialog-close"
                 aria-label="Close edit package form"
-                disabled={savingPackage}
+                disabled={savingPackage || deletingPackage}
                 onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
               >
                 ×
@@ -898,16 +985,26 @@ function App() {
               </div>
               {packageSaveError && <p className="form-error" role="alert">{packageSaveError}</p>}
               <footer className="edit-form-actions">
+                {editingPackage && (
+                  <button
+                    type="button"
+                    className="delete-button"
+                    disabled={savingPackage || deletingPackage}
+                    onClick={() => void deletePackage()}
+                  >
+                    {deletingPackage ? 'Deleting…' : 'Delete package'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="cancel-button"
-                  disabled={savingPackage}
+                  disabled={savingPackage || deletingPackage}
                   onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="save-button" disabled={savingPackage}>
-                  {savingPackage ? 'Saving…' : addingPackageTo ? 'Add package' : 'Save changes'}
+                <button type="submit" className="save-button" disabled={savingPackage || deletingPackage}>
+                  {savingPackage ? 'Saving…' : deletingPackage ? 'Deleting…' : addingPackageTo ? 'Add package' : 'Save changes'}
                 </button>
               </footer>
             </form>
