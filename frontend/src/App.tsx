@@ -616,7 +616,6 @@ function App() {
                                         <th scope="col">Volume (m³)</th>
                                         <th scope="col">Weight (kg)</th>
                                         <th scope="col">Customer PO</th>
-                                        <th scope="col">Purchased</th>
                                         <th scope="col"><span className="visually-hidden">Actions</span></th>
                                       </tr>
                                     </thead>
@@ -639,7 +638,6 @@ function App() {
                                           <td>{shipmentPackage.volume_m3 ?? '—'}</td>
                                           <td>{shipmentPackage.weight_kg ?? '—'}</td>
                                           <td>{shipmentPackage.customer_po_number || '—'}</td>
-                                          <td>{shipmentPackage.purchased ? 'Yes' : 'No'}</td>
                                           <td>
                                             <button
                                               type="button"
