@@ -559,8 +559,6 @@ function App() {
                       <tr className="shipment-notes-row">
                         <td id={`shipment-notes-${shipment.id}`} colSpan={7}>
                           <div className="shipment-notes-content">
-                            <strong>Notes</strong>
-                            <p>{shipment.notes || 'No notes for this shipment.'}</p>
                             <dl className="shipment-extra-details">
                               <div>
                                 <dt>BOL Number</dt>
@@ -574,15 +572,9 @@ function App() {
                                 <dt>Purchased Packages</dt>
                                 <dd>{shipment.purchased_count}</dd>
                               </div>
-                              <div>
-                                <dt>Gross Weight</dt>
-                                <dd>{shipment.gross_weight_kg == null ? '—' : `${shipment.gross_weight_kg.toLocaleString()} kg`}</dd>
-                              </div>
-                              <div>
-                                <dt>CBM</dt>
-                                <dd>{shipment.cbm ?? '—'}</dd>
-                              </div>
                             </dl>
+                            <strong>Notes</strong>
+                            <p>{shipment.notes || 'No notes for this shipment.'}</p>
                             <section className="shipment-packages" aria-label={`Packages in ${shipment.container_number}`}>
                               <div className="package-section-header">
                                 <h3>Packages</h3>
