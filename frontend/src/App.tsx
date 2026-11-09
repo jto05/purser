@@ -54,7 +54,7 @@ type PackageForm = {
   customer_po_number: string
 }
 
-type ShipmentSortKey = 'container_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price' | 'fulfillment_type'
+type ShipmentSortKey = 'container_number' | 'mill' | 'destination' | 'eta' | 'status' | 'price'
 type SortDirection = 'asc' | 'desc'
 type Theme = 'light' | 'dark'
 type PackageLoadStatus = 'loading' | 'loaded' | 'error'
@@ -66,7 +66,6 @@ const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'destination', label: 'Destination' },
   { key: 'eta', label: 'ETA' },
   { key: 'price', label: 'Price' },
-  { key: 'fulfillment_type', label: 'Fulfillment' },
 ]
 
 const shipmentCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -126,6 +125,7 @@ function App() {
   const [saveError, setSaveError] = useState('')
   const [editingPackage, setEditingPackage] = useState<ShipmentPackage | null>(null)
   const [packageForm, setPackageForm] = useState<PackageForm | null>(null)
+  const [addingPackageTo, setAddingPackageTo] = useState<Shipment | null>(null)
   const [savingPackage, setSavingPackage] = useState(false)
   const [packageSaveError, setPackageSaveError] = useState('')
   const [expandedShipmentId, setExpandedShipmentId] = useState<string | null>(null)
@@ -256,6 +256,7 @@ function App() {
 
   function startEditingPackage(shipmentPackage: ShipmentPackage) {
     setEditingPackage(shipmentPackage)
+    setAddingPackageTo(null)
     setPackageSaveError('')
     setPackageForm({
       pack_number: shipmentPackage.pack_number ?? '',
@@ -272,13 +273,34 @@ function App() {
     })
   }
 
+  function startAddingPackage(shipment: Shipment) {
+    setEditingPackage(null)
+    setAddingPackageTo(shipment)
+    setPackageSaveError('')
+    setPackageForm({
+      pack_number: '',
+      product: '',
+      grade: '',
+      surface: '',
+      width_mm: '',
+      length_mm: '',
+      thickness_mm: '',
+      quantity: '1',
+      volume_m3: '',
+      weight_kg: '',
+      customer_po_number: '',
+    })
+  }
+
   function updatePackageForm<K extends keyof PackageForm>(field: K, value: PackageForm[K]) {
     setPackageForm((current) => current ? { ...current, [field]: value } : current)
   }
 
   async function savePackage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editingPackage || !packageForm) return
+    if ((!editingPackage && !addingPackageTo) || !packageForm) return
+    const shipmentId = editingPackage?.shipment_id ?? addingPackageTo?.id
+    if (!shipmentId) return
 
     setSavingPackage(true)
     setPackageSaveError('')
@@ -298,34 +320,58 @@ function App() {
     }
 
     try {
-      const response = await fetch(`/api/packages/${editingPackage.id}`, {
-        method: 'PUT',
+      const response = await fetch(
+        editingPackage
+          ? `/api/packages/${editingPackage.id}`
+          : `/api/shipments/${shipmentId}/packages`,
+        {
+        method: editingPackage ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      })
+        },
+      )
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string }
         throw new Error(body.error ?? `Request failed (${response.status})`)
       }
 
-      const updatedPackage: ShipmentPackage = await response.json()
-      setPackagesByShipment((current) => ({
-        ...current,
-        [updatedPackage.shipment_id]: (current[updatedPackage.shipment_id] ?? []).map((shipmentPackage) => (
-          shipmentPackage.id === updatedPackage.id ? updatedPackage : shipmentPackage
-        )),
-      }))
-      setShipments((current) => current.map((shipment) => (
-        shipment.id === updatedPackage.shipment_id
-          ? {
-              ...shipment,
-              purchased_count: shipment.purchased_count
-                + Number(updatedPackage.purchased)
-                - Number(editingPackage.purchased),
-            }
-          : shipment
-      )))
+      if (editingPackage) {
+        const updatedPackage: ShipmentPackage = await response.json()
+        setPackagesByShipment((current) => ({
+          ...current,
+          [updatedPackage.shipment_id]: (current[updatedPackage.shipment_id] ?? []).map((shipmentPackage) => (
+            shipmentPackage.id === updatedPackage.id ? updatedPackage : shipmentPackage
+          )),
+        }))
+        setShipments((current) => current.map((shipment) => (
+          shipment.id === updatedPackage.shipment_id
+            ? {
+                ...shipment,
+                purchased_count: shipment.purchased_count
+                  + Number(updatedPackage.purchased)
+                  - Number(editingPackage.purchased),
+              }
+            : shipment
+        )))
+      } else {
+        const createdPackages: ShipmentPackage[] = await response.json()
+        setPackagesByShipment((current) => ({
+          ...current,
+          [shipmentId]: [...(current[shipmentId] ?? []), ...createdPackages],
+        }))
+        setShipments((current) => current.map((shipment) => (
+          shipment.id === shipmentId
+            ? {
+                ...shipment,
+                package_count: shipment.package_count + createdPackages.length,
+                purchased_count: shipment.purchased_count
+                  + createdPackages.filter((shipmentPackage) => shipmentPackage.purchased).length,
+              }
+            : shipment
+        )))
+      }
       setEditingPackage(null)
+      setAddingPackageTo(null)
       setPackageForm(null)
     } catch (err) {
       setPackageSaveError(err instanceof Error ? err.message : 'Unable to save package')
@@ -495,11 +541,6 @@ function App() {
                           ? '—'
                           : `${shipment.price_currency || 'USD'} ${Number(shipment.price).toLocaleString()}`}
                       </td>
-                      <td>
-                        {shipment.fulfillment_type === 'client_pickup'
-                          ? 'Client pickup'
-                          : 'Warehouse storage'}
-                      </td>
                       <td className="shipment-actions">
                         <button
                           type="button"
@@ -516,7 +557,7 @@ function App() {
                     </tr>
                     {isExpanded && (
                       <tr className="shipment-notes-row">
-                        <td id={`shipment-notes-${shipment.id}`} colSpan={8}>
+                        <td id={`shipment-notes-${shipment.id}`} colSpan={7}>
                           <div className="shipment-notes-content">
                             <strong>Notes</strong>
                             <p>{shipment.notes || 'No notes for this shipment.'}</p>
@@ -543,7 +584,17 @@ function App() {
                               </div>
                             </dl>
                             <section className="shipment-packages" aria-label={`Packages in ${shipment.container_number}`}>
-                              <h3>Packages</h3>
+                              <div className="package-section-header">
+                                <h3>Packages</h3>
+                                <button
+                                  type="button"
+                                  className="add-package-button"
+                                  disabled={packageStatus !== 'loaded'}
+                                  onClick={() => startAddingPackage(shipment)}
+                                >
+                                  + Add package
+                                </button>
+                              </div>
                               {packageStatus === 'error' ? (
                                 <p className="package-error" role="alert">
                                   Could not load packages: {packageErrors[shipment.id]}
@@ -579,7 +630,10 @@ function App() {
                                     </thead>
                                     <tbody>
                                       {packages.map((shipmentPackage) => (
-                                        <tr key={shipmentPackage.id}>
+                                        <tr
+                                          key={shipmentPackage.id}
+                                          className={shipmentPackage.purchased ? 'package-purchased' : undefined}
+                                        >
                                           <td>{shipmentPackage.pack_number || '—'}</td>
                                           <td>{shipmentPackage.product || '—'}</td>
                                           <td>{shipmentPackage.grade || '—'}</td>
@@ -747,10 +801,11 @@ function App() {
           </section>
         </div>
       )}
-      {editingPackage && packageForm && (
+      {(editingPackage || addingPackageTo) && packageForm && (
         <div className="edit-overlay" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !savingPackage) {
             setEditingPackage(null)
+            setAddingPackageTo(null)
             setPackageForm(null)
           }
         }}>
@@ -763,14 +818,14 @@ function App() {
             <header className="edit-dialog-header">
               <div>
                 <p className="eyebrow">PACKAGE DETAILS</p>
-                <h2 id="edit-package-title">Edit package</h2>
+                <h2 id="edit-package-title">{addingPackageTo ? 'Add package' : 'Edit package'}</h2>
               </div>
               <button
                 type="button"
                 className="dialog-close"
                 aria-label="Close edit package form"
                 disabled={savingPackage}
-                onClick={() => { setEditingPackage(null); setPackageForm(null) }}
+                onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
               >
                 ×
               </button>
@@ -829,12 +884,12 @@ function App() {
                   type="button"
                   className="cancel-button"
                   disabled={savingPackage}
-                  onClick={() => { setEditingPackage(null); setPackageForm(null) }}
+                  onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
                 >
                   Cancel
                 </button>
                 <button type="submit" className="save-button" disabled={savingPackage}>
-                  {savingPackage ? 'Saving…' : 'Save changes'}
+                  {savingPackage ? 'Saving…' : addingPackageTo ? 'Add package' : 'Save changes'}
                 </button>
               </footer>
             </form>
