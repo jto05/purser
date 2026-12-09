@@ -714,6 +714,69 @@
   text-transform: uppercase;
 }
 
+.product-expand-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--shipment-heading);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.product-expand-button:hover span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.product-expand-button:focus-visible {
+  outline: 2px solid var(--shipment-heading);
+  outline-offset: 3px;
+}
+
+.product-expand-indicator {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: var(--shipment-muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.product-status-row td {
+  background: var(--shipment-row);
+  text-align: left;
+}
+
+.product-status-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(90px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.product-status-counts dt {
+  color: var(--shipment-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.product-status-counts dd {
+  margin: 3px 0 0;
+  color: var(--shipment-heading);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
 .destination-table td:nth-last-child(-n + 2) {
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -787,5 +850,9 @@
 
   .dashboard-metrics strong {
     font-size: 19px;
+  }
+
+  .product-status-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

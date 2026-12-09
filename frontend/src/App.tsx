@@ -72,6 +72,7 @@ type ProductSummary = {
   thickness_mm: number | null
   packageCount: number
   sheetCount: number
+  statusCounts: Record<Shipment['status'], number>
 }
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
@@ -85,6 +86,12 @@ const sortColumns: { key: ShipmentSortKey; label: string }[] = [
 ]
 
 const shipmentCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const shipmentStatuses: { key: Shipment['status']; label: string }[] = [
+  { key: 'ordered', label: 'Ordered' },
+  { key: 'in_transit', label: 'In transit' },
+  { key: 'arrived_port', label: 'Arrived' },
+  { key: 'delivered', label: 'Delivered' },
+]
 
 function compareShipments(
   left: Shipment,
@@ -156,6 +163,7 @@ function App() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [activeView, setActiveView] = useState<ActiveView>('shipments')
   const [availableOnly, setAvailableOnly] = useState(false)
+  const [expandedProductKey, setExpandedProductKey] = useState<string | null>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -284,9 +292,16 @@ function App() {
         thickness_mm: shipmentPackage.thickness_mm,
         packageCount: 0,
         sheetCount: 0,
+        statusCounts: {
+          ordered: 0,
+          in_transit: 0,
+          arrived_port: 0,
+          delivered: 0,
+        },
       }
       summary.packageCount += 1
       summary.sheetCount += shipmentPackage.quantity
+      summary.statusCounts[shipment.status] += 1
       productSummaries.set(key, summary)
     }
   }
@@ -773,19 +788,64 @@ function App() {
                               || shipmentCollator.compare(left.grade, right.grade)
                               || shipmentCollator.compare(left.surface, right.surface)
                               || shipmentCollator.compare(left.mill, right.mill))
-                            .map((summary, index) => (
-                              <tr key={`${summary.product}-${summary.grade}-${summary.surface}-${summary.mill}-${index}`}>
-                                <td>{summary.product || '—'}</td>
-                                <td>{summary.grade || '—'}</td>
-                                <td>{summary.surface || '—'}</td>
-                                <td>{[summary.thickness_mm, summary.width_mm, summary.length_mm]
-                                  .map((dimension) => dimension ?? '—')
-                                  .join(' × ')}</td>
-                                <td>{summary.mill || '—'}</td>
-                                <td>{summary.packageCount.toLocaleString()}</td>
-                                <td>{summary.sheetCount.toLocaleString()}</td>
-                              </tr>
-                            ))}
+                            .map((summary) => {
+                              const rowKey = JSON.stringify([
+                                destination,
+                                summary.mill,
+                                summary.product,
+                                summary.grade,
+                                summary.surface,
+                                summary.thickness_mm,
+                                summary.width_mm,
+                                summary.length_mm,
+                              ])
+                              const statusRowId = `product-status-${encodeURIComponent(rowKey)}`
+                              const isExpanded = expandedProductKey === rowKey
+                              return (
+                                <Fragment key={rowKey}>
+                                  <tr>
+                                    <td>
+                                      <button
+                                        type="button"
+                                        className="product-expand-button"
+                                        aria-expanded={isExpanded}
+                                        aria-controls={statusRowId}
+                                        onClick={() => setExpandedProductKey((current) => (
+                                          current === rowKey ? null : rowKey
+                                        ))}
+                                      >
+                                        <span>{summary.product || '—'}</span>
+                                        <span className="product-expand-indicator" aria-hidden="true">
+                                          {isExpanded ? '−' : '+'}
+                                        </span>
+                                      </button>
+                                    </td>
+                                    <td>{summary.grade || '—'}</td>
+                                    <td>{summary.surface || '—'}</td>
+                                    <td>{[summary.thickness_mm, summary.width_mm, summary.length_mm]
+                                      .map((dimension) => dimension ?? '—')
+                                      .join(' × ')}</td>
+                                    <td>{summary.mill || '—'}</td>
+                                    <td>{summary.packageCount.toLocaleString()}</td>
+                                    <td>{summary.sheetCount.toLocaleString()}</td>
+                                  </tr>
+                                  {isExpanded && (
+                                    <tr className="product-status-row">
+                                      <td colSpan={7}>
+                                        <dl id={statusRowId} className="product-status-counts">
+                                          {shipmentStatuses.map(({ key, label }) => (
+                                            <div key={key}>
+                                              <dt>{label}</dt>
+                                              <dd>{summary.statusCounts[key].toLocaleString()}</dd>
+                                            </div>
+                                          ))}
+                                        </dl>
+                                      </td>
+                                    </tr>
+                                  )}
+                                </Fragment>
+                              )
+                            })}
                         </tbody>
                       </table>
                     </div>
