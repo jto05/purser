@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import './App.css'
 
 type Shipment = {
@@ -60,6 +60,19 @@ type ShipmentSortKey = 'container_number' | 'bol_number' | 'mill' | 'destination
 type SortDirection = 'asc' | 'desc'
 type Theme = 'light' | 'dark'
 type PackageLoadStatus = 'loading' | 'loaded' | 'error'
+type ActiveView = 'shipments' | 'dashboard'
+
+type ProductSummary = {
+  mill: string
+  product: string
+  grade: string
+  surface: string
+  width_mm: number | null
+  length_mm: number | null
+  thickness_mm: number | null
+  packageCount: number
+  sheetCount: number
+}
 
 const sortColumns: { key: ShipmentSortKey; label: string }[] = [
   { key: 'container_number', label: 'Container number' },
@@ -138,8 +151,11 @@ function App() {
   const [packageLoadStatus, setPackageLoadStatus] = useState<Record<string, PackageLoadStatus>>({})
   const [packageErrors, setPackageErrors] = useState<Record<string, string>>({})
   const [packageReload, setPackageReload] = useState(0)
+  const dashboardPackageRequests = useRef(new Set<string>())
   const [sortKey, setSortKey] = useState<ShipmentSortKey>('container_number')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+  const [activeView, setActiveView] = useState<ActiveView>('shipments')
+  const [availableOnly, setAvailableOnly] = useState(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -210,6 +226,94 @@ function App() {
     void loadPackages()
     return () => controller.abort()
   }, [expandedShipmentId, packageReload, packagesByShipment])
+
+  useEffect(() => {
+    if (activeView !== 'dashboard') return
+
+    const shipmentsToLoad = shipments.filter((shipment) => (
+      !packagesByShipment[shipment.id]
+      && packageLoadStatus[shipment.id] == null
+      && !dashboardPackageRequests.current.has(shipment.id)
+    ))
+    if (shipmentsToLoad.length === 0) return
+
+    shipmentsToLoad.forEach((shipment) => {
+      dashboardPackageRequests.current.add(shipment.id)
+      void fetch(`/api/shipments/${shipment.id}/packages`)
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`Request failed (${response.status})`)
+          const packages: ShipmentPackage[] = await response.json()
+          setPackagesByShipment((current) => ({ ...current, [shipment.id]: packages }))
+          setPackageLoadStatus((current) => ({ ...current, [shipment.id]: 'loaded' }))
+        })
+        .catch((err: unknown) => {
+          setPackageErrors((current) => ({
+            ...current,
+            [shipment.id]: err instanceof Error ? err.message : 'Unable to load packages',
+          }))
+          setPackageLoadStatus((current) => ({ ...current, [shipment.id]: 'error' }))
+        })
+        .finally(() => dashboardPackageRequests.current.delete(shipment.id))
+    })
+  }, [activeView, shipments, packagesByShipment, packageLoadStatus])
+
+  const shipmentById = new Map(shipments.map((shipment) => [shipment.id, shipment]))
+  const productSummaries = new Map<string, ProductSummary>()
+  for (const packages of Object.values(packagesByShipment)) {
+    for (const shipmentPackage of packages) {
+      if (availableOnly && shipmentPackage.customer_po_number) continue
+      const shipment = shipmentById.get(shipmentPackage.shipment_id)
+      if (!shipment) continue
+      const key = JSON.stringify([
+        shipment.destination,
+        shipment.mill,
+        shipmentPackage.product,
+        shipmentPackage.grade,
+        shipmentPackage.surface,
+        shipmentPackage.thickness_mm,
+        shipmentPackage.width_mm,
+        shipmentPackage.length_mm,
+      ])
+      const summary = productSummaries.get(key) ?? {
+        mill: shipment.mill,
+        product: shipmentPackage.product,
+        grade: shipmentPackage.grade,
+        surface: shipmentPackage.surface,
+        width_mm: shipmentPackage.width_mm,
+        length_mm: shipmentPackage.length_mm,
+        thickness_mm: shipmentPackage.thickness_mm,
+        packageCount: 0,
+        sheetCount: 0,
+      }
+      summary.packageCount += 1
+      summary.sheetCount += shipmentPackage.quantity
+      productSummaries.set(key, summary)
+    }
+  }
+
+  const destinationSummaries = new Map<string, ProductSummary[]>()
+  if (!availableOnly) {
+    for (const shipment of shipments) {
+      if (!destinationSummaries.has(shipment.destination)) {
+        destinationSummaries.set(shipment.destination, [])
+      }
+    }
+  }
+  for (const [key, summary] of productSummaries) {
+    const destination = JSON.parse(key)[0] as string
+    destinationSummaries.set(destination, [
+      ...(destinationSummaries.get(destination) ?? []),
+      summary,
+    ])
+  }
+  const dashboardLoading = shipments.some((shipment) => (
+    !packagesByShipment[shipment.id] && packageLoadStatus[shipment.id] !== 'error'
+  ))
+  const dashboardPackageError = shipments.some((shipment) => packageLoadStatus[shipment.id] === 'error')
+  const dashboardPackageCount = [...productSummaries.values()]
+    .reduce((total, summary) => total + summary.packageCount, 0)
+  const dashboardSheetCount = [...productSummaries.values()]
+    .reduce((total, summary) => total + summary.sheetCount, 0)
 
   function startEditing(shipment: Shipment) {
     setEditingShipment(shipment)
@@ -543,9 +647,25 @@ function App() {
       <header className="shipments-header">
         <div>
           <p className="eyebrow">TRANSITLOG</p>
-          <h1>Shipments</h1>
+          <h1>{activeView === 'dashboard' ? 'Dashboard' : 'Shipments'}</h1>
         </div>
         <div className="shipments-header-tools">
+          <nav className="view-switch" aria-label="Main view">
+            <button
+              type="button"
+              aria-current={activeView === 'shipments' ? 'page' : undefined}
+              onClick={() => setActiveView('shipments')}
+            >
+              Shipments
+            </button>
+            <button
+              type="button"
+              aria-current={activeView === 'dashboard' ? 'page' : undefined}
+              onClick={() => setActiveView('dashboard')}
+            >
+              Dashboard
+            </button>
+          </nav>
           <button
             type="button"
             className="theme-toggle"
@@ -564,7 +684,117 @@ function App() {
         </div>
       </header>
 
-      {error ? (
+      {activeView === 'dashboard' ? (
+        <section className="dashboard-view" aria-labelledby="dashboard-title">
+          <div className="dashboard-heading">
+            <div>
+              <p className="eyebrow">SHIPMENT OVERVIEW</p>
+              <h2 id="dashboard-title">Products by destination</h2>
+            </div>
+            <div className="dashboard-heading-tools">
+              <div className="availability-switch" role="group" aria-label="Product availability">
+                <button
+                  type="button"
+                  aria-pressed={!availableOnly}
+                  onClick={() => setAvailableOnly(false)}
+                >
+                  All products
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={availableOnly}
+                  onClick={() => setAvailableOnly(true)}
+                >
+                  Available
+                </button>
+              </div>
+              <p className="dashboard-status" role="status">
+                {dashboardLoading ? 'Loading package details…' : `${destinationSummaries.size} destinations`}
+              </p>
+            </div>
+          </div>
+          <div className="dashboard-metrics" aria-label="Shipment totals">
+            <div><span>Shipments</span><strong>{shipmentTotal}</strong></div>
+            <div><span>Packages</span><strong>{dashboardPackageCount.toLocaleString()}</strong></div>
+            <div><span>Sheets</span><strong>{dashboardSheetCount.toLocaleString()}</strong></div>
+          </div>
+          {error && <p className="request-message" role="alert">Could not load shipments: {error}</p>}
+          {dashboardPackageError && (
+            <p className="dashboard-warning" role="status">
+              Some package details could not be loaded.
+              <button type="button" onClick={() => {
+                setPackageLoadStatus((current) => Object.fromEntries(
+                  Object.entries(current).filter(([, status]) => status !== 'error'),
+                ))
+                setPackageErrors((current) => Object.fromEntries(
+                  Object.entries(current).filter(([id]) => packageLoadStatus[id] !== 'error'),
+                ))
+              }}>
+                Retry failed packages
+              </button>
+            </p>
+          )}
+          {destinationSummaries.size === 0 && !dashboardLoading ? (
+            <p className="request-message">
+              {availableOnly
+                ? 'No available products found.'
+                : 'No package details found for these shipments.'}
+            </p>
+          ) : (
+            [...destinationSummaries.entries()]
+              .sort(([left], [right]) => shipmentCollator.compare(left, right))
+              .map(([destination, summaries]) => {
+                const packages = summaries.reduce((total, summary) => total + summary.packageCount, 0)
+                const sheets = summaries.reduce((total, summary) => total + summary.sheetCount, 0)
+                return (
+                  <section className="destination-section" key={destination || 'unassigned'}>
+                    <header className="destination-header">
+                      <h3>{destination || 'Unassigned destination'}</h3>
+                      <p><strong>{packages.toLocaleString()}</strong> packs <span>·</span> <strong>{sheets.toLocaleString()}</strong> sheets</p>
+                    </header>
+                    <div className="shipment-table-wrap">
+                      <table className="destination-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Product</th>
+                            <th scope="col">Grade</th>
+                            <th scope="col">Surface</th>
+                            <th scope="col">Dimensions (mm)</th>
+                            <th scope="col">Mill</th>
+                            <th scope="col">Packages</th>
+                            <th scope="col">Sheets</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {summaries.length === 0 ? (
+                            <tr><td colSpan={7}>No packages recorded.</td></tr>
+                          ) : summaries
+                            .sort((left, right) => shipmentCollator.compare(left.product, right.product)
+                              || shipmentCollator.compare(left.grade, right.grade)
+                              || shipmentCollator.compare(left.surface, right.surface)
+                              || shipmentCollator.compare(left.mill, right.mill))
+                            .map((summary, index) => (
+                              <tr key={`${summary.product}-${summary.grade}-${summary.surface}-${summary.mill}-${index}`}>
+                                <td>{summary.product || '—'}</td>
+                                <td>{summary.grade || '—'}</td>
+                                <td>{summary.surface || '—'}</td>
+                                <td>{[summary.thickness_mm, summary.width_mm, summary.length_mm]
+                                  .map((dimension) => dimension ?? '—')
+                                  .join(' × ')}</td>
+                                <td>{summary.mill || '—'}</td>
+                                <td>{summary.packageCount.toLocaleString()}</td>
+                                <td>{summary.sheetCount.toLocaleString()}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )
+              })
+          )}
+        </section>
+      ) : error ? (
         <p className="request-message" role="alert">
           Could not load shipments: {error}
         </p>
