@@ -142,7 +142,7 @@ Full columns are in `database/migrations/`.
 
 **Optimistic concurrency.** The ETag is `updated_at` in Unix microseconds. PUT and PATCH honor `If-Match`, and PATCH also guards its own read-modify-write. This relies on the `updated_at` trigger.
 
-**Documents.** Uploads are proxied through the API, which checks the `%PDF-` signature and the 20 MB cap; downloads are a 302 to a 5-minute presigned S3 URL. The order keeps rows and objects consistent: upload stores the object before the row (and deletes it if the row isn't written), delete removes the row before the object. A failure in between leaves only an unreferenced object. `httpapi.FileStore` is the storage interface, faked in tests. Without `S3_BUCKET`, upload, download and delete answer 503.
+**Documents.** Uploads are proxied through the API, which checks the `%PDF-` signature and the 20 MB cap; downloads are a 302 to a 5-minute presigned S3 URL. The order keeps rows and objects consistent: upload stores the object before the row (and deletes it only once the row is confirmed absent), delete removes the row before the object. A failure in between leaves only an unreferenced object. Re-uploading a known file writes its object again, which repairs a missing one. `httpapi.FileStore` is the storage interface, faked in tests. Without `S3_BUCKET`, upload, download and delete answer 503.
 
 **CSV export** (`/api/shipments/export.csv`) takes the list filters, ignores paging, and streams rows through `store.Each`.
 

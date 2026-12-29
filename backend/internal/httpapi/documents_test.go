@@ -22,6 +22,8 @@ import (
 type fakeFiles struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	// onUpload, when set, runs after each stored object.
+	onUpload func(key string)
 }
 
 func newFakeFiles() *fakeFiles { return &fakeFiles{objects: map[string][]byte{}} }
@@ -32,8 +34,11 @@ func (f *fakeFiles) Upload(_ context.Context, key, _ string, body io.Reader) err
 		return err
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.objects[key] = b
+	f.mu.Unlock()
+	if f.onUpload != nil {
+		f.onUpload(key)
+	}
 	return nil
 }
 
@@ -263,6 +268,48 @@ func TestDocuments(t *testing.T) {
 	}
 	if a.getJSON("/api/shipments/" + boxB)["id"] != boxB {
 		t.Error("deleting a document must not touch its containers")
+	}
+}
+
+// TestUploadKeepsFileOfSavedDocument checks that when saving reports an
+// error although the row exists, as after a lost commit reply, the stored
+// file is kept.
+func TestUploadKeepsFileOfSavedDocument(t *testing.T) {
+	files := newFakeFiles()
+	a := newTestAPIWithFiles(t, files)
+	// Writing the row first makes the handler's own insert fail on the
+	// duplicate id.
+	files.onUpload = func(key string) {
+		id := strings.TrimSuffix(strings.TrimPrefix(key, "documents/"), ".pdf")
+		if _, err := a.pool.Exec(context.Background(), `
+			INSERT INTO documents (id, sha256, s3_key, original_filename, content_type, size_bytes)
+			VALUES ($1, $2, $3, 'a.pdf', 'application/pdf', 1)`, id, strings.Repeat("0", 64), key); err != nil {
+			t.Errorf("insert row: %v", err)
+		}
+	}
+	resp, b := a.upload(file("a.pdf", pdf1))
+	a.mustStatus(resp, b, http.StatusInternalServerError)
+	if files.count() != 1 {
+		t.Errorf("stored objects = %d, want 1: the saved document lost its file", files.count())
+	}
+}
+
+// TestReuploadRestoresMissingFile checks that uploading a known file again
+// puts back a stored object that went missing.
+func TestReuploadRestoresMissingFile(t *testing.T) {
+	files := newFakeFiles()
+	a := newTestAPIWithFiles(t, files)
+	resp, b := a.upload(file("a.pdf", pdf1))
+	a.mustStatus(resp, b, http.StatusCreated)
+	key := "documents/" + document(t, b)["id"].(string) + ".pdf"
+	_ = files.Delete(context.Background(), key)
+
+	resp, b = a.upload(file("a.pdf", pdf1))
+	a.mustStatus(resp, b, http.StatusOK)
+	files.mu.Lock()
+	defer files.mu.Unlock()
+	if string(files.objects[key]) != pdf1 {
+		t.Errorf("stored file not restored: %q", files.objects[key])
 	}
 }
 
