@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -122,19 +123,24 @@ func (s *Packages) Get(ctx context.Context, id uuid.UUID) (domain.Package, error
 
 // Update replaces every editable field of pack id and puts it in shipment
 // shipmentID (which moves it if that differs from its current container).
-// in must already be Normalize()d.
-func (s *Packages) Update(ctx context.Context, id, shipmentID uuid.UUID, in domain.PackageInput) (domain.Package, error) {
+// in must already be Normalize()d. The update only applies while the row's
+// updated_at still equals ifUnmodifiedSince; otherwise it is ErrStalePackage.
+func (s *Packages) Update(ctx context.Context, id, shipmentID uuid.UUID, in domain.PackageInput, ifUnmodifiedSince time.Time) (domain.Package, error) {
 	args := append([]any{shipmentID}, packageInputArgs(in)...)
-	args = append(args, id)
+	args = append(args, id, ifUnmodifiedSince)
 	p, err := scanPackage(s.db.QueryRow(ctx, `
 		UPDATE packages SET
 			shipment_id = $1, pack_number = $2, product = $3, grade = $4, surface = $5,
 			width_mm = $6, length_mm = $7, thickness_mm = $8, quantity = $9,
 			volume_m3 = $10, weight_kg = $11, customer_po_number = $12
-		WHERE id = $13
+		WHERE id = $13 AND updated_at = $14
 		RETURNING `+packageColumns, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Package{}, ErrPackageNotFound
+		// Either the pack doesn't exist or it changed since it was read.
+		if _, err := s.Get(ctx, id); err != nil {
+			return domain.Package{}, err
+		}
+		return domain.Package{}, ErrStalePackage
 	}
 	if err != nil {
 		return domain.Package{}, translate(err)
@@ -174,8 +180,9 @@ func collectPackages(rows pgx.Rows, err error) ([]domain.Package, error) {
 
 // AssignPO sets customer_po_number on every pack in ids (nil clears it,
 // marking the packs available again) and returns how many changed. It is
-// all-or-nothing: if any id doesn't exist, nothing is updated and the
-// error is ErrPackageNotFound.
+// all-or-nothing: nothing is updated if any id doesn't exist
+// (ErrPackageNotFound) or, when po is set, if any pack already has a
+// different PO (*PacksSoldError).
 func (s *Packages) AssignPO(ctx context.Context, ids []uuid.UUID, po *string) (int64, error) {
 	unique := make([]uuid.UUID, 0, len(ids))
 	seen := make(map[uuid.UUID]bool, len(ids))
@@ -192,13 +199,32 @@ func (s *Packages) AssignPO(ctx context.Context, ids []uuid.UUID, po *string) (i
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
 
+	// Locking the rows makes a concurrent sale of the same packs wait and
+	// then see this PO; the fixed order keeps the two from deadlocking.
+	pkgs, err := collectPackages(tx.Query(ctx,
+		`SELECT `+packageColumns+` FROM packages WHERE id = ANY($1) ORDER BY id FOR UPDATE`, unique))
+	if err != nil {
+		return 0, fmt.Errorf("lock packages: %w", err)
+	}
+	if len(pkgs) != len(unique) {
+		return 0, ErrPackageNotFound
+	}
+	if po != nil {
+		var sold []uuid.UUID
+		for _, p := range pkgs {
+			if p.CustomerPONumber != nil && *p.CustomerPONumber != *po {
+				sold = append(sold, p.ID)
+			}
+		}
+		if len(sold) > 0 {
+			return 0, &PacksSoldError{PackageIDs: sold}
+		}
+	}
+
 	cmd, err := tx.Exec(ctx,
 		`UPDATE packages SET customer_po_number = $2 WHERE id = ANY($1)`, unique, po)
 	if err != nil {
 		return 0, fmt.Errorf("assign po: %w", err)
-	}
-	if cmd.RowsAffected() != int64(len(unique)) {
-		return 0, ErrPackageNotFound
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)

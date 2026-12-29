@@ -50,6 +50,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 // generic 500 so internal details never leak to the client.
 func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var sold *store.PacksSoldError
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, ve.Msg)
@@ -58,7 +59,9 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrDuplicateContainer), errors.Is(err, store.ErrDuplicatePack):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, store.ErrStale):
+	case errors.As(err, &sold):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": sold.Error(), "package_ids": sold.PackageIDs})
+	case errors.Is(err, store.ErrStale), errors.Is(err, store.ErrStalePackage):
 		writeError(w, http.StatusPreconditionFailed, err.Error())
 	default:
 		s.serverError(w, r, err)
