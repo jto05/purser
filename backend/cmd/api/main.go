@@ -88,8 +88,10 @@ func run(log *slog.Logger) error {
 		Handler:           httpapi.NewServer(pool, files, log).Router(),
 		ReadHeaderTimeout: 5 * time.Second,
 		// Generous enough for a proxied PDF upload over a slow connection.
-		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 60 * time.Second,
+		ReadTimeout: 60 * time.Second,
+		// Counts from the end of the request headers, so it has to cover
+		// that upload plus the time to save it.
+		WriteTimeout: 95 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
 

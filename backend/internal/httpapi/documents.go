@@ -36,6 +36,8 @@ const (
 	maxUploadLinks = 100
 	// downloadURLTTL is how long a presigned download link stays valid.
 	downloadURLTTL = 5 * time.Minute
+	// uploadSaveTimeout bounds storing a file once it has been received.
+	uploadSaveTimeout = 30 * time.Second
 	// pdfContentType is the only type accepted, and what S3 serves back.
 	pdfContentType = "application/pdf"
 )
@@ -164,7 +166,10 @@ func (s *Server) handleUploadDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, he.status, he.msg)
 		return
 	}
-	ctx := r.Context()
+	// The router's timeout has been running since before the body was read,
+	// so a slow upload may have used it up; saving gets its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), uploadSaveTimeout)
+	defer cancel()
 	digest := sha256.Sum256(up.data)
 	sum := hex.EncodeToString(digest[:])
 
