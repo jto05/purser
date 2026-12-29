@@ -191,15 +191,13 @@ This covers shipments CRUD, list/search and CSV export. Not yet built (see ARCHI
 
 ## Changes for the frontend
 
-Migration 0003 changed the API. `frontend/src/App.tsx` needs these updates:
+`frontend/src/App.tsx` doesn't yet:
 
-- **Removed fields** (now rejected with 400): `item_product`, `client_purchased`, `customer_po_number`, `total_containers`, `total_gross_weight_kg`, `total_cbm`.
-- **New/renamed fields on shipments:** `container_number` (required), `gross_weight_kg`, `cbm`, and read-only `package_count`, `purchased_count`.
-- **409** now means a duplicate `container_number`; `bol_number` repeats across containers.
-- **Packs** have their own endpoints ([Packs](#packs)). Product, grade, size and customer PO live there. Sell packs with `POST /api/packages/assign-po`.
-- **Filter one BoL** with `?bol_number=`, and update its status/ETA with `PATCH /api/shipments?bol_number=`.
-- **Documents** (new): upload PDFs and show them on a container ([Documents](#documents)). Open one with a link to `/api/documents/{id}/download`.
-- Unchanged gaps from before: read the list envelope's `items`, treat `price` as a string, sort/page on the server, send `If-Match` (required on a pack `PUT`).
+- **Sell several packs at once** with `POST /api/packages/assign-po` ([Packs](#packs)).
+- **Filter one BoL** with `?bol_number=`, or update its status/ETA with `PATCH /api/shipments?bol_number=`.
+- **Handle documents:** upload PDFs and show them on a container ([Documents](#documents)). Open one with a link to `/api/documents/{id}/download`.
+- **Send `If-Match`** when saving a shipment, so concurrent edits overwrite each other.
+- **Sort and page on the server.** It loads every page and sorts in the browser.
 
 ## Testing
 

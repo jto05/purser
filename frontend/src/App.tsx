@@ -93,6 +93,31 @@ const shipmentStatuses: { key: Shipment['status']; label: string }[] = [
   { key: 'delivered', label: 'Delivered' },
 ]
 
+// The API's largest allowed page_size.
+const shipmentPageSize = 200
+
+// fetchAllShipments reads every page: sorting and the dashboard totals are
+// worked out here, so a partial list would give wrong answers.
+async function fetchAllShipments(signal: AbortSignal) {
+  const shipmentsById = new Map<string, Shipment>()
+  for (let page = 1; ; page += 1) {
+    // Oldest first, so a container added while loading lands on the last page
+    // instead of shifting the others.
+    const response = await fetch(
+      `/api/shipments/?sort=created_at&page_size=${shipmentPageSize}&page=${page}`,
+      { signal },
+    )
+    if (!response.ok) {
+      throw new Error(`Request failed (${response.status})`)
+    }
+    const data: { items: Shipment[]; total: number } = await response.json()
+    for (const shipment of data.items) shipmentsById.set(shipment.id, shipment)
+    if (data.items.length === 0 || page * shipmentPageSize >= data.total) {
+      return [...shipmentsById.values()]
+    }
+  }
+}
+
 function compareShipments(
   left: Shipment,
   right: Shipment,
@@ -138,7 +163,6 @@ function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   })
   const [shipments, setShipments] = useState<Shipment[]>([])
-  const [shipmentTotal, setShipmentTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingShipment, setEditingShipment] = useState<Shipment | null>(null)
@@ -149,6 +173,9 @@ function App() {
   const [saveError, setSaveError] = useState('')
   const [editingPackage, setEditingPackage] = useState<ShipmentPackage | null>(null)
   const [packageForm, setPackageForm] = useState<PackageForm | null>(null)
+  const [packageETag, setPackageETag] = useState('')
+  const [packageStale, setPackageStale] = useState(false)
+  const packageRequest = useRef<AbortController | null>(null)
   const [addingPackageTo, setAddingPackageTo] = useState<Shipment | null>(null)
   const [savingPackage, setSavingPackage] = useState(false)
   const [deletingPackage, setDeletingPackage] = useState(false)
@@ -179,15 +206,7 @@ function App() {
 
     async function loadShipments() {
       try {
-        const response = await fetch('/api/shipments/', {
-          signal: controller.signal,
-        })
-        if (!response.ok) {
-          throw new Error(`Request failed (${response.status})`)
-        }
-        const data: { items: Shipment[]; total: number } = await response.json()
-        setShipments(data.items)
-        setShipmentTotal(data.total)
+        setShipments(await fetchAllShipments(controller.signal))
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Unable to load shipments')
@@ -378,10 +397,67 @@ function App() {
     setForm((current) => current ? { ...current, [field]: value } : current)
   }
 
-  function startEditingPackage(shipmentPackage: ShipmentPackage) {
-    setEditingPackage(shipmentPackage)
+  function closePackageDialog() {
+    packageRequest.current?.abort()
+    setEditingPackage(null)
     setAddingPackageTo(null)
+    setPackageForm(null)
+  }
+
+  // replacePackage swaps in a newer copy of a pack and keeps its container's
+  // purchased count in step.
+  function replacePackage(previous: ShipmentPackage, updated: ShipmentPackage) {
+    setPackagesByShipment((current) => ({
+      ...current,
+      [updated.shipment_id]: (current[updated.shipment_id] ?? []).map((shipmentPackage) => (
+        shipmentPackage.id === updated.id ? updated : shipmentPackage
+      )),
+    }))
+    setShipments((current) => current.map((shipment) => (
+      shipment.id === updated.shipment_id
+        ? {
+            ...shipment,
+            purchased_count: shipment.purchased_count
+              + Number(updated.purchased)
+              - Number(previous.purchased),
+          }
+        : shipment
+    )))
+  }
+
+  // startEditingPackage fills the form from a fresh copy, not the list: the
+  // ETag sent on save has to match the values the user was shown.
+  async function startEditingPackage(listedPackage: ShipmentPackage) {
+    packageRequest.current?.abort()
+    const controller = new AbortController()
+    packageRequest.current = controller
+    setEditingPackage(listedPackage)
+    setAddingPackageTo(null)
+    setPackageForm(null)
+    setPackageStale(false)
     setPackageSaveError('')
+
+    let shipmentPackage: ShipmentPackage
+    try {
+      const response = await fetch(`/api/packages/${listedPackage.id}`, {
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error ?? `Request failed (${response.status})`)
+      }
+      shipmentPackage = await response.json()
+      if (controller.signal.aborted) return
+      setPackageETag(response.headers.get('ETag') ?? '')
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setPackageSaveError(err instanceof Error ? err.message : 'Unable to load package')
+      }
+      return
+    }
+
+    replacePackage(listedPackage, shipmentPackage)
+    setEditingPackage(shipmentPackage)
     setPackageForm({
       count: '1',
       pack_number: shipmentPackage.pack_number ?? '',
@@ -401,6 +477,7 @@ function App() {
   function startAddingPackage(shipment: Shipment) {
     setEditingPackage(null)
     setAddingPackageTo(shipment)
+    setPackageStale(false)
     setPackageSaveError('')
     const packages = packagesByShipment[shipment.id] ?? []
     const latestPackage = packages.reduce<ShipmentPackage | null>((latest, shipmentPackage) => (
@@ -461,10 +538,17 @@ function App() {
           : `/api/shipments/${shipmentId}/packages`,
         {
         method: editingPackage ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(editingPackage && { 'If-Match': packageETag }),
+        },
         body: JSON.stringify(requestBody),
         },
       )
+      if (response.status === 412) {
+        setPackageStale(true)
+        return
+      }
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string }
         throw new Error(body.error ?? `Request failed (${response.status})`)
@@ -472,22 +556,7 @@ function App() {
 
       if (editingPackage) {
         const updatedPackage: ShipmentPackage = await response.json()
-        setPackagesByShipment((current) => ({
-          ...current,
-          [updatedPackage.shipment_id]: (current[updatedPackage.shipment_id] ?? []).map((shipmentPackage) => (
-            shipmentPackage.id === updatedPackage.id ? updatedPackage : shipmentPackage
-          )),
-        }))
-        setShipments((current) => current.map((shipment) => (
-          shipment.id === updatedPackage.shipment_id
-            ? {
-                ...shipment,
-                purchased_count: shipment.purchased_count
-                  + Number(updatedPackage.purchased)
-                  - Number(editingPackage.purchased),
-              }
-            : shipment
-        )))
+        replacePackage(editingPackage, updatedPackage)
       } else {
         const createdPackages: ShipmentPackage[] = await response.json()
         setPackagesByShipment((current) => ({
@@ -505,9 +574,7 @@ function App() {
             : shipment
         )))
       }
-      setEditingPackage(null)
-      setAddingPackageTo(null)
-      setPackageForm(null)
+      closePackageDialog()
     } catch (err) {
       setPackageSaveError(err instanceof Error ? err.message : 'Unable to save package')
     } finally {
@@ -570,7 +637,6 @@ function App() {
         )))
       } else {
         setShipments((current) => [...current, savedShipment])
-        setShipmentTotal((current) => current + 1)
       }
       setEditingShipment(null)
       setIsCreating(false)
@@ -599,7 +665,6 @@ function App() {
       }
 
       setShipments((current) => current.filter((item) => item.id !== shipment.id))
-      setShipmentTotal((current) => Math.max(0, current - 1))
       setExpandedShipmentId((current) => current === shipment.id ? null : current)
       setPackagesByShipment((current) => {
         const { [shipment.id]: _packages, ...remaining } = current
@@ -648,8 +713,7 @@ function App() {
             }
           : shipment
       )))
-      setEditingPackage(null)
-      setPackageForm(null)
+      closePackageDialog()
     } catch (err) {
       setPackageSaveError(err instanceof Error ? err.message : 'Unable to delete package')
     } finally {
@@ -691,7 +755,7 @@ function App() {
             {theme === 'light' ? '☾ Dark mode' : '☀ Light mode'}
           </button>
           <p className="shipment-count">
-            {loading ? 'Loading shipments' : `${shipmentTotal} total`}
+            {loading ? 'Loading shipments' : `${shipments.length} total`}
           </p>
           <button type="button" className="add-shipment-button" onClick={startCreating}>
             + Add shipment
@@ -729,7 +793,7 @@ function App() {
             </div>
           </div>
           <div className="dashboard-metrics" aria-label="Shipment totals">
-            <div><span>Shipments</span><strong>{shipmentTotal}</strong></div>
+            <div><span>Shipments</span><strong>{shipments.length.toLocaleString()}</strong></div>
             <div><span>Packages</span><strong>{dashboardPackageCount.toLocaleString()}</strong></div>
             <div><span>Sheets</span><strong>{dashboardSheetCount.toLocaleString()}</strong></div>
           </div>
@@ -1023,7 +1087,7 @@ function App() {
                                               aria-label={`Edit package ${shipmentPackage.pack_number || shipmentPackage.id}`}
                                               onClick={(event) => {
                                                 event.stopPropagation()
-                                                startEditingPackage(shipmentPackage)
+                                                void startEditingPackage(shipmentPackage)
                                               }}
                                             >
                                               Edit
@@ -1179,12 +1243,10 @@ function App() {
           </section>
         </div>
       )}
-      {(editingPackage || addingPackageTo) && packageForm && (
+      {(editingPackage || addingPackageTo) && (
         <div className="edit-overlay" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !savingPackage && !deletingPackage) {
-            setEditingPackage(null)
-            setAddingPackageTo(null)
-            setPackageForm(null)
+            closePackageDialog()
           }
         }}>
           <section
@@ -1203,101 +1265,120 @@ function App() {
                 className="dialog-close"
                 aria-label="Close edit package form"
                 disabled={savingPackage || deletingPackage}
-                onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
+                onClick={closePackageDialog}
               >
                 ×
               </button>
             </header>
 
-            <form className="edit-form" onSubmit={savePackage}>
-              <div className="edit-fields">
-                {addingPackageTo && (
+            {packageForm ? (
+              <form className="edit-form" onSubmit={savePackage}>
+                <div className="edit-fields">
+                  {addingPackageTo && (
+                    <label>
+                      Number of packages
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        max="1000"
+                        step="1"
+                        value={packageForm.count}
+                        onChange={(event) => updatePackageForm('count', event.target.value)}
+                      />
+                    </label>
+                  )}
                   <label>
-                    Number of packages
+                    Pack number
                     <input
-                      required
-                      type="number"
-                      min="1"
-                      max="1000"
-                      step="1"
-                      value={packageForm.count}
-                      onChange={(event) => updatePackageForm('count', event.target.value)}
+                      value={packageForm.pack_number}
+                      onChange={(event) => updatePackageForm('pack_number', event.target.value)}
                     />
                   </label>
+                  <label>
+                    Product
+                    <input value={packageForm.product} onChange={(event) => updatePackageForm('product', event.target.value)} />
+                  </label>
+                  <label>
+                    Grade
+                    <input value={packageForm.grade} onChange={(event) => updatePackageForm('grade', event.target.value)} />
+                  </label>
+                  <label>
+                    Surface
+                    <input value={packageForm.surface} onChange={(event) => updatePackageForm('surface', event.target.value)} />
+                  </label>
+                  <label>
+                    Thickness (mm)
+                    <input type="number" min="0" step="any" value={packageForm.thickness_mm} onChange={(event) => updatePackageForm('thickness_mm', event.target.value)} />
+                  </label>
+                  <label>
+                    Width (mm)
+                    <input type="number" min="0" step="any" value={packageForm.width_mm} onChange={(event) => updatePackageForm('width_mm', event.target.value)} />
+                  </label>
+                  <label>
+                    Length (mm)
+                    <input type="number" min="0" step="any" value={packageForm.length_mm} onChange={(event) => updatePackageForm('length_mm', event.target.value)} />
+                  </label>
+                  <label>
+                    Sheets per pack
+                    <input required type="number" min="1" step="1" value={packageForm.quantity} onChange={(event) => updatePackageForm('quantity', event.target.value)} />
+                  </label>
+                  <label>
+                    Volume (m³)
+                    <input type="number" min="0" step="any" value={packageForm.volume_m3} onChange={(event) => updatePackageForm('volume_m3', event.target.value)} />
+                  </label>
+                  <label>
+                    Weight (kg)
+                    <input type="number" min="0" step="any" value={packageForm.weight_kg} onChange={(event) => updatePackageForm('weight_kg', event.target.value)} />
+                  </label>
+                  <label>
+                    Customer PO number
+                    <input value={packageForm.customer_po_number} onChange={(event) => updatePackageForm('customer_po_number', event.target.value)} />
+                  </label>
+                </div>
+                {packageStale && editingPackage && (
+                  <p className="form-error" role="alert">
+                    This package was changed after you opened it, so your changes were not saved.
+                    {' '}
+                    <button type="button" onClick={() => void startEditingPackage(editingPackage)}>
+                      Discard my changes and load the latest
+                    </button>
+                  </p>
                 )}
-                <label>
-                  Pack number
-                  <input
-                    value={packageForm.pack_number}
-                    onChange={(event) => updatePackageForm('pack_number', event.target.value)}
-                  />
-                </label>
-                <label>
-                  Product
-                  <input value={packageForm.product} onChange={(event) => updatePackageForm('product', event.target.value)} />
-                </label>
-                <label>
-                  Grade
-                  <input value={packageForm.grade} onChange={(event) => updatePackageForm('grade', event.target.value)} />
-                </label>
-                <label>
-                  Surface
-                  <input value={packageForm.surface} onChange={(event) => updatePackageForm('surface', event.target.value)} />
-                </label>
-                <label>
-                  Thickness (mm)
-                  <input type="number" min="0" step="any" value={packageForm.thickness_mm} onChange={(event) => updatePackageForm('thickness_mm', event.target.value)} />
-                </label>
-                <label>
-                  Width (mm)
-                  <input type="number" min="0" step="any" value={packageForm.width_mm} onChange={(event) => updatePackageForm('width_mm', event.target.value)} />
-                </label>
-                <label>
-                  Length (mm)
-                  <input type="number" min="0" step="any" value={packageForm.length_mm} onChange={(event) => updatePackageForm('length_mm', event.target.value)} />
-                </label>
-                <label>
-                  Sheets per pack
-                  <input required type="number" min="1" step="1" value={packageForm.quantity} onChange={(event) => updatePackageForm('quantity', event.target.value)} />
-                </label>
-                <label>
-                  Volume (m³)
-                  <input type="number" min="0" step="any" value={packageForm.volume_m3} onChange={(event) => updatePackageForm('volume_m3', event.target.value)} />
-                </label>
-                <label>
-                  Weight (kg)
-                  <input type="number" min="0" step="any" value={packageForm.weight_kg} onChange={(event) => updatePackageForm('weight_kg', event.target.value)} />
-                </label>
-                <label>
-                  Customer PO number
-                  <input value={packageForm.customer_po_number} onChange={(event) => updatePackageForm('customer_po_number', event.target.value)} />
-                </label>
-              </div>
-              {packageSaveError && <p className="form-error" role="alert">{packageSaveError}</p>}
-              <footer className="edit-form-actions">
-                {editingPackage && (
+                {packageSaveError && <p className="form-error" role="alert">{packageSaveError}</p>}
+                <footer className="edit-form-actions">
+                  {editingPackage && (
+                    <button
+                      type="button"
+                      className="delete-button"
+                      disabled={savingPackage || deletingPackage}
+                      onClick={() => void deletePackage()}
+                    >
+                      {deletingPackage ? 'Deleting…' : 'Delete package'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="delete-button"
+                    className="cancel-button"
                     disabled={savingPackage || deletingPackage}
-                    onClick={() => void deletePackage()}
+                    onClick={closePackageDialog}
                   >
-                    {deletingPackage ? 'Deleting…' : 'Delete package'}
+                    Cancel
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="cancel-button"
-                  disabled={savingPackage || deletingPackage}
-                  onClick={() => { setEditingPackage(null); setAddingPackageTo(null); setPackageForm(null) }}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="save-button" disabled={savingPackage || deletingPackage}>
-                  {savingPackage ? 'Saving…' : deletingPackage ? 'Deleting…' : addingPackageTo ? 'Add package' : 'Save changes'}
-                </button>
-              </footer>
-            </form>
+                  <button type="submit" className="save-button" disabled={savingPackage || deletingPackage || packageStale}>
+                    {savingPackage ? 'Saving…' : deletingPackage ? 'Deleting…' : addingPackageTo ? 'Add package' : 'Save changes'}
+                  </button>
+                </footer>
+              </form>
+            ) : packageSaveError ? (
+              <div className="edit-form">
+                <p className="form-error" role="alert">Could not load package: {packageSaveError}</p>
+              </div>
+            ) : (
+              <div className="edit-form">
+                <p className="request-message" role="status">Loading package…</p>
+              </div>
+            )}
           </section>
         </div>
       )}
