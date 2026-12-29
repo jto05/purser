@@ -370,7 +370,9 @@ func parseIfMatch(r *http.Request) (*time.Time, error) {
 	if v == "" {
 		return nil, nil
 	}
-	micros, err := strconv.ParseInt(strings.Trim(strings.TrimPrefix(v, "W/"), `"`), 10, 64)
+	// Caddy appends "-gzip" or "-zstd" to the ETag of a response it compresses.
+	version, _, _ := strings.Cut(strings.Trim(strings.TrimPrefix(v, "W/"), `"`), "-")
+	micros, err := strconv.ParseInt(version, 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("If-Match must be an ETag returned by this API")
 	}
