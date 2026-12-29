@@ -235,8 +235,10 @@ func TestListSearchFilterSort(t *testing.T) {
 		"status=ordered,in_transit":       {ca, cb},
 		"status=ordered&status=delivered": {cb},
 		"mill=example%20mill%20a":         {ca}, // case-insensitive
-		"eta_from=2026-02-15":             {cb},
-		"eta_to=2026-02-15":               {ca},
+		"destination=Long%20Beach,%20CA":  {ca}, // the comma is part of the value
+		"destination=Long%20Beach,%20CA&destination=Baltimore,%20MD": {ca, cb},
+		"eta_from=2026-02-15": {cb},
+		"eta_to=2026-02-15":   {ca},
 		"order_date_from=2026-01-01&order_date_to=2026-01-10": {cb},
 		"sort=container_number":                               {ca, "NODATE1", cb},
 	}

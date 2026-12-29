@@ -100,7 +100,7 @@ Shipment fields: `container_number`, `bol_number`, `mill`, `price`, `price_curre
 
 - `sort` — one of `container_number`, `bol_number`, `mill`, `price`, `destination`, `order_date`, `eta`, `status`, `created_at`, `updated_at` (default `eta`). Anything else → `400`. Rows with a null sort value always come last, and `id` breaks ties so pages never repeat or skip rows.
 - `dir` — `asc` or `desc` (default `asc`); anything else → `400`
-- `bol_number`, `status`, `fulfillment_type`, `mill`, `destination`, `warehouse_name` — equality filters, combinable (AND'd). Each accepts several values, OR'd together: `?status=ordered,in_transit` or `?status=ordered&status=in_transit`. `mill`/`destination`/`warehouse_name` are case-insensitive.
+- `bol_number`, `status`, `fulfillment_type`, `mill`, `destination`, `warehouse_name` — equality filters, combinable (AND'd). Each accepts several values, OR'd together, by repeating it: `?status=ordered&status=in_transit`. `status` and `fulfillment_type` also accept a comma list (`?status=ordered,in_transit`); in the others a comma is part of the value, as in `Long Beach, CA`. `mill`/`destination`/`warehouse_name` are case-insensitive.
 - `eta_from`, `eta_to`, `order_date_from`, `order_date_to` — inclusive `YYYY-MM-DD` date bounds
 - `q` — free-text substring search (`ILIKE`, trigram-indexed) across container number, BoL number, mill, destination and notes, **or** any of the container's pack numbers and customer POs. `%` and `_` match literally.
 - `page` (default 1), `page_size` (default 50, max 200); out-of-range values → `400`
