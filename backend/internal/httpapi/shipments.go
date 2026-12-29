@@ -177,7 +177,7 @@ func (s *Server) handleCreateShipment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Location", "/api/shipments/"+sh.ID.String())
-	w.Header().Set("ETag", etag(sh))
+	w.Header().Set("ETag", etag(sh.UpdatedAt))
 	writeJSON(w, http.StatusCreated, struct {
 		domain.Shipment
 		Packages []domain.Package `json:"packages"`
@@ -350,16 +350,16 @@ func shipmentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-// etag derives a shipment's version tag from updated_at. Postgres stores
+// etag derives a row's version tag from its updated_at. Postgres stores
 // microseconds, so UnixMicro round-trips exactly.
-func etag(sh domain.Shipment) string {
-	return `"` + strconv.FormatInt(sh.UpdatedAt.UnixMicro(), 10) + `"`
+func etag(updatedAt time.Time) string {
+	return `"` + strconv.FormatInt(updatedAt.UnixMicro(), 10) + `"`
 }
 
 // writeShipment sends sh as JSON with its ETag header set, so the client
 // can send it back in a later If-Match.
 func writeShipment(w http.ResponseWriter, status int, sh domain.Shipment) {
-	w.Header().Set("ETag", etag(sh))
+	w.Header().Set("ETag", etag(sh.UpdatedAt))
 	writeJSON(w, status, sh)
 }
 

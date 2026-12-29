@@ -99,7 +99,7 @@ func (s *Server) handleCreatePackages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, pkgs)
 }
 
-// handleGetPackage serves GET /api/packages/{id}.
+// handleGetPackage serves GET /api/packages/{id}: the pack and its ETag.
 func (s *Server) handleGetPackage(w http.ResponseWriter, r *http.Request) {
 	id, ok := packageID(w, r)
 	if !ok {
@@ -110,14 +110,25 @@ func (s *Server) handleGetPackage(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writePackage(w, p)
 }
 
 // handleUpdatePackage serves PUT /api/packages/{id}: a full replace of the
 // pack's fields. Omitting shipment_id keeps it in its current container.
+// If-Match is required (428 without it, 412 if the pack changed): a replace
+// based on an old copy could otherwise erase a PO someone just assigned.
 func (s *Server) handleUpdatePackage(w http.ResponseWriter, r *http.Request) {
 	id, ok := packageID(w, r)
 	if !ok {
+		return
+	}
+	ifMatch, err := parseIfMatch(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if ifMatch == nil {
+		writeError(w, http.StatusPreconditionRequired, "If-Match is required: send the ETag from GET /api/packages/{id}")
 		return
 	}
 	var req packageRequest
@@ -138,12 +149,12 @@ func (s *Server) handleUpdatePackage(w http.ResponseWriter, r *http.Request) {
 		}
 		target = &current.ShipmentID
 	}
-	p, err := s.packages.Update(r.Context(), id, *target, req.PackageInput)
+	p, err := s.packages.Update(r.Context(), id, *target, req.PackageInput, *ifMatch)
 	if err != nil {
 		s.writeStoreError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writePackage(w, p)
 }
 
 // handleDeletePackage serves DELETE /api/packages/{id}: 204, or 404.
@@ -157,6 +168,12 @@ func (s *Server) handleDeletePackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writePackage sends p as JSON with the ETag a later PUT must send back.
+func writePackage(w http.ResponseWriter, p domain.Package) {
+	w.Header().Set("ETag", etag(p.UpdatedAt))
+	writeJSON(w, http.StatusOK, p)
 }
 
 // packageID parses the {packageID} URL parameter, writing a 400 and
@@ -183,7 +200,8 @@ type assignPORequest struct {
 
 // handleAssignPO serves POST /api/packages/assign-po: tags the packs a
 // customer bought with their PO (or clears it with null) in one
-// transaction, and responds with {"updated": n}.
+// transaction, and responds with {"updated": n}. If any pack already has a
+// different PO it is a 409 listing those packs in package_ids.
 func (s *Server) handleAssignPO(w http.ResponseWriter, r *http.Request) {
 	var req assignPORequest
 	if err := decodeJSON(w, r, &req); err != nil {
