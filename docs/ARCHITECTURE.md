@@ -191,6 +191,7 @@ cd ../frontend && npm install && npm run dev              # UI on :5173
 
 CI:
 - `backend.yml` runs lint and all tests against Postgres 16.
+- `frontend.yml` lints, type-checks and builds the frontend.
 - `database.yml` runs `make check`.
 
 ### 6.1 Production-like stack
