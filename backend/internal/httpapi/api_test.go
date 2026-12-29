@@ -276,6 +276,34 @@ func TestExportCSV(t *testing.T) {
 	}
 }
 
+// TestExportCSVEscapesFormulas checks that text a spreadsheet would run as a
+// formula is exported as plain text.
+func TestExportCSVEscapesFormulas(t *testing.T) {
+	a := newTestAPI(t)
+	a.create(`{"container_number":"XYZU1111118","bol_number":"BOL0000003","mill":"=1+1",
+		"destination":"@SUM(A1)","notes":"-5 days","fulfillment_type":"warehouse_storage","warehouse_name":"+A"}`)
+
+	resp, b := a.do("GET", "/api/shipments/export.csv", "")
+	a.mustStatus(resp, b, http.StatusOK)
+	for _, want := range []string{",'=1+1,", ",'@SUM(A1),", ",'-5 days,", ",'+A,"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("export lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// TestExportCSVDatabaseError checks that a failed export is a 500, not a
+// 200 with an incomplete file.
+func TestExportCSVDatabaseError(t *testing.T) {
+	a := newTestAPI(t)
+	a.pool.Close()
+	resp, b := a.do("GET", "/api/shipments/export.csv", "")
+	a.mustStatus(resp, b, http.StatusInternalServerError)
+	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+		t.Errorf("failed export still offers a download: %q", cd)
+	}
+}
+
 // TestDatabaseErrorIsNot404 checks that a database failure surfaces as a
 // 500 rather than a misleading 404, and that the underlying error text is
 // not leaked to the client.
