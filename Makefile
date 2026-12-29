@@ -2,6 +2,10 @@
 # for RDS and S3. See docs/ARCHITECTURE.md §8. Day-to-day development still
 # uses `make db-up` + `make run` in backend/.
 
+# The API has no login yet, so the local site is reachable only from this
+# machine. Override with `make prod-up WEB_BIND_ADDRESS=0.0.0.0`.
+export WEB_BIND_ADDRESS ?= 127.0.0.1
+
 COMPOSE = docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.local.yml
 
 .PHONY: prod-up prod-down prod-reset prod-logs prod-ps prod-seed prod-psql

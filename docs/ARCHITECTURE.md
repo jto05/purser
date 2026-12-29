@@ -208,6 +208,7 @@ CI:
 - `docker-compose.yml` holds only what runs on AWS; `docker-compose.local.yml` adds the stand-ins. Config comes from `.env.prod`, created from `.env.prod.example` on first run. These are the same variables SSM will supply on AWS.
 - On AWS, `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` and the access keys stay empty: the SDK uses real S3 and the instance role.
 - Other targets: `prod-seed` (sample data), `prod-logs`, `prod-ps`, `prod-psql`, `prod-down`, and `prod-reset` (also deletes data and certificates).
+- The site and S3 listen on `127.0.0.1` only. `make prod-up WEB_BIND_ADDRESS=0.0.0.0` opens the site to your network.
 - Browsers warn about Caddy's local certificate. Trust it once with `docker compose -p transitlog-prod cp web:/data/caddy/pki/authorities/local/root.crt .`, then import `root.crt` into your OS or browser.
 - Not simulated: IAM, VPC and security groups, EB health and deploys, real DNS and certificates. Those need a real AWS staging environment.
 - Storage integration test against the stack: `TEST_S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey go test ./internal/storage/`.

@@ -21,9 +21,10 @@ services:
     env_file: .env.prod
     environment:
       API_UPSTREAM: api:8080
+    # Public on AWS; the Makefile sets loopback for local runs.
     ports:
-      - "${WEB_HTTP_PORT:-80}:80"
-      - "${WEB_HTTPS_PORT:-443}:443"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HTTP_PORT:-80}:80"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HTTPS_PORT:-443}:443"
     volumes:
       - caddy-data:/data # certificates
       - caddy-config:/config
