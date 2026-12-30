@@ -3,7 +3,7 @@
 // and cost can be judged before the ingestion pipeline is built
 // (docs/INGESTION.md, "Spike first").
 //
-//	ANTHROPIC_API_KEY=... go run ./cmd/extract-spike -dir ../docs/reference/transitlog_reference -out /tmp/spike
+//	ANTHROPIC_API_KEY=... go run ./cmd/extract-spike -dir ../docs/reference/purser_reference -out /tmp/spike
 //
 // Each extraction is written to -out as JSON, for checking by hand against
 // the PDF. Keep -out outside the repository: the samples are client data.
@@ -23,7 +23,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
-	"transitlog/backend/internal/ingest"
+	"purser/backend/internal/ingest"
 )
 
 func main() {
