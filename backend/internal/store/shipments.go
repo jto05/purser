@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transitlog/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // shipmentColumns and scanShipment are the single place the shipments column

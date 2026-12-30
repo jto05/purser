@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transitlog/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // documentColumns and scanDocument are the single place the documents

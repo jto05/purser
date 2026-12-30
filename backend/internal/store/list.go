@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"transitlog/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // sortableColumns is the allowlist guarding the dynamic ORDER BY clause.

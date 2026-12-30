@@ -1,4 +1,4 @@
-# TransitLog web image: the built React app served by Caddy, which also
+# Purser web image: the built React app served by Caddy, which also
 # reverse-proxies /api to the API container, so the browser sees one origin
 # (no CORS) locally and on AWS. Caddy terminates TLS: a local certificate
 # for SITE_ADDRESS=localhost, Let's Encrypt for a real domain.

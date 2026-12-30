@@ -16,7 +16,7 @@ COMPOSE = docker compose --env-file .env.prod -f docker-compose.yml -f docker-co
 # Build images, run migrations, start everything, wait until healthy.
 prod-up: .env.prod
 	$(COMPOSE) up -d --build --wait
-	@echo "TransitLog is up at https://localhost"
+	@echo "Purser is up at https://localhost"
 
 prod-down:
 	$(COMPOSE) down
@@ -33,7 +33,7 @@ prod-ps:
 
 # Load the dev sample data (never do this on AWS).
 prod-seed:
-	$(COMPOSE) exec -T postgres psql -v ON_ERROR_STOP=1 -U transitlog -d transitlog < database/seed/dev_seed.sql
+	$(COMPOSE) exec -T postgres psql -v ON_ERROR_STOP=1 -U purser -d purser < database/seed/dev_seed.sql
 
 prod-psql:
-	$(COMPOSE) exec postgres psql -U transitlog -d transitlog
+	$(COMPOSE) exec postgres psql -U purser -d purser

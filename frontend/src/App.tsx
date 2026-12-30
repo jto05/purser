@@ -158,7 +158,7 @@ type ShipmentForm = {
 
 function App() {
   const [theme, setTheme] = useState<Theme>(() => {
-    const savedTheme = localStorage.getItem('transitlog-theme')
+    const savedTheme = localStorage.getItem('purser-theme')
     if (savedTheme === 'light' || savedTheme === 'dark') return savedTheme
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   })
@@ -194,7 +194,7 @@ function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    localStorage.setItem('transitlog-theme', theme)
+    localStorage.setItem('purser-theme', theme)
   }, [theme])
 
   const sortedShipments = [...shipments].sort((left, right) => (
@@ -725,7 +725,7 @@ function App() {
     <main className="shipments">
       <header className="shipments-header">
         <div>
-          <p className="eyebrow">TRANSITLOG</p>
+          <p className="eyebrow">PURSER</p>
           <h1>{activeView === 'dashboard' ? 'Dashboard' : 'Shipments'}</h1>
         </div>
         <div className="shipments-header-tools">

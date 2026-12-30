@@ -1,7 +1,7 @@
 {
   "identities": [
     {
-      "name": "transitlog",
+      "name": "purser",
       "credentials": [{ "accessKey": "localaccesskey", "secretKey": "localsecretkey" }],
       "actions": ["Admin", "Read", "Write", "List", "Tagging"]
     }

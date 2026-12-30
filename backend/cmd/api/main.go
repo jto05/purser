@@ -1,4 +1,4 @@
-// Command api is the TransitLog HTTP server. It loads configuration from
+// Command api is the Purser HTTP server. It loads configuration from
 // the environment, connects to Postgres (and S3 when configured), serves
 // the JSON API defined in internal/httpapi, and shuts down gracefully on
 // SIGINT/SIGTERM.
@@ -20,9 +20,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transitlog/backend/internal/config"
-	"transitlog/backend/internal/httpapi"
-	"transitlog/backend/internal/storage"
+	"purser/backend/internal/config"
+	"purser/backend/internal/httpapi"
+	"purser/backend/internal/storage"
 )
 
 // main sets up JSON logging and exits with status 1 if run fails.

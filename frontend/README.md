@@ -1,6 +1,6 @@
-# Transitlog Frontend
+# Purser Frontend
 
-This is the Vite + React frontend for the Transitlog app.
+This is the Vite + React frontend for the Purser app.
 
 ## Prerequisites
 
