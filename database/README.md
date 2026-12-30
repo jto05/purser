@@ -1,4 +1,4 @@
-# Perser Database
+# Purser Database
 
 Owns the Postgres schema: tables, indexes, constraints, migrations, and dev seed data. **No Go or Node required** — just Docker and `make`.
 
@@ -53,7 +53,7 @@ Run from this directory. Requires Docker.
 | `make check` | Clean-DB round trip: up → down all → up → seed. Run before opening a PR |
 | `make down` | Stop Postgres (data kept in the Docker volume) |
 
-Local connection string: `postgres://perser:perser@localhost:5432/perser?sslmode=disable`
+Local connection string: `postgres://purser:purser@localhost:5432/purser?sslmode=disable`
 
 ## Layout
 

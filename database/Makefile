@@ -32,10 +32,10 @@ migrate-new:
 	echo "created migrations/$${n}_$(name).{up,down}.sql"
 
 seed: up
-	$(COMPOSE) exec -T postgres psql -v ON_ERROR_STOP=1 -U perser -d perser < seed/dev_seed.sql
+	$(COMPOSE) exec -T postgres psql -v ON_ERROR_STOP=1 -U purser -d purser < seed/dev_seed.sql
 
 psql: up
-	$(COMPOSE) exec postgres psql -U perser -d perser
+	$(COMPOSE) exec postgres psql -U purser -d purser
 
 # Migration round-trip on a clean database: up -> down (all the way) -> up.
 # Same check CI runs.

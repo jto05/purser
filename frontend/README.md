@@ -1,6 +1,6 @@
-# Perser Frontend
+# Purser Frontend
 
-This is the Vite + React frontend for the Perser app.
+This is the Vite + React frontend for the Purser app.
 
 ## Prerequisites
 

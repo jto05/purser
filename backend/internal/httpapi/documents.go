@@ -20,9 +20,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
-	"perser/backend/internal/domain"
-	"perser/backend/internal/storage"
-	"perser/backend/internal/store"
+	"purser/backend/internal/domain"
+	"purser/backend/internal/storage"
+	"purser/backend/internal/store"
 )
 
 const (

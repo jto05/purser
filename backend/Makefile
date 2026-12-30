@@ -2,7 +2,7 @@
 
 # Local dev Postgres (see ../database). Integration tests create and drop
 # their own schemas in it, so dev data in the public schema is untouched.
-TEST_DATABASE_URL ?= postgres://perser:perser@localhost:5432/perser?sslmode=disable
+TEST_DATABASE_URL ?= postgres://purser:purser@localhost:5432/purser?sslmode=disable
 
 run:
 	go run ./cmd/api

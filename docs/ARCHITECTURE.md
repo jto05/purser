@@ -1,6 +1,6 @@
-# Perser Architecture
+# Purser Architecture
 
-Perser tracks plywood an importer has in transit: what's on the water, when it lands, and which of it is sold. This doc explains how the parts fit together and the rules that hold them together. Details live in the component docs:
+Purser tracks plywood an importer has in transit: what's on the water, when it lands, and which of it is sold. This doc explains how the parts fit together and the rules that hold them together. Details live in the component docs:
 
 - [`backend/README.md`](../backend/README.md) — running the API, config, endpoint reference
 - [`database/README.md`](../database/README.md) — migration commands, schema-change rules
@@ -210,7 +210,7 @@ CI:
 - On AWS, `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` and the access keys stay empty: the SDK uses real S3 and the instance role.
 - Other targets: `prod-seed` (sample data), `prod-logs`, `prod-ps`, `prod-psql`, `prod-down`, and `prod-reset` (also deletes data and certificates).
 - The site and S3 listen on `127.0.0.1` only. `make prod-up WEB_BIND_ADDRESS=0.0.0.0` opens the site to your network.
-- Browsers warn about Caddy's local certificate. Trust it once with `docker compose -p perser-prod cp web:/data/caddy/pki/authorities/local/root.crt .`, then import `root.crt` into your OS or browser.
+- Browsers warn about Caddy's local certificate. Trust it once with `docker compose -p purser-prod cp web:/data/caddy/pki/authorities/local/root.crt .`, then import `root.crt` into your OS or browser.
 - Not simulated: IAM, VPC and security groups, EB health and deploys, real DNS and certificates. Those need a real AWS staging environment.
 - Storage integration test against the stack: `TEST_S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey go test ./internal/storage/`.
 

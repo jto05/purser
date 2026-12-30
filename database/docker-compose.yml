@@ -1,19 +1,19 @@
-name: perser
+name: purser
 
 services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: perser
-      POSTGRES_PASSWORD: perser
-      POSTGRES_DB: perser
+      POSTGRES_USER: purser
+      POSTGRES_PASSWORD: purser
+      POSTGRES_DB: purser
     # Loopback only: the password is in this file.
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - perser-pgdata:/var/lib/postgresql/data
+      - purser-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U perser -d perser"]
+      test: ["CMD-SHELL", "pg_isready -U purser -d purser"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -31,7 +31,7 @@ services:
     entrypoint:
       - migrate
       - -path=/migrations
-      - -database=postgres://perser:perser@postgres:5432/perser?sslmode=disable
+      - -database=postgres://purser:purser@postgres:5432/purser?sslmode=disable
 
 volumes:
-  perser-pgdata:
+  purser-pgdata:

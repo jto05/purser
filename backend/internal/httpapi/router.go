@@ -16,7 +16,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"perser/backend/internal/store"
+	"purser/backend/internal/store"
 )
 
 // Server holds the dependencies shared by every handler.

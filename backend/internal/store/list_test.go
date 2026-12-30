@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"perser/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // TestEscapeLike checks that %, _ and \ in search text are escaped so they
