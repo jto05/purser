@@ -2,7 +2,7 @@
   --text: #6b6375;
   --text-h: #08060d;
   --bg: #fff;
-  --border: #e5e4e7;
+  --border: #9c9c9c;
   --code-bg: #f4f3ec;
   --accent: #aa3bff;
   --accent-bg: rgba(170, 59, 255, 0.1);
@@ -11,23 +11,23 @@
   --shipment-text: #2a2a2a;
   --shipment-heading: #183b35;
   --shipment-muted: #63736e;
-  --shipment-rule: #fff;
+  --shipment-rule: #9c9c9c;
   --shipment-column: #63736e;
   --shipment-row: #fff;
   --shipment-hover: #3b3b3b;
-  --status-neutral-bg: #fff;
+  --status-neutral-bg: #e5e5e5;
   --status-neutral-text: #63736e;
   --status-transit-bg: #dfc100;
   --status-transit-text: #000;
-  --status-arrived-bg: #fff;
-  --status-arrived-text: #815514;
+  --status-arrived-bg: #62491f;
+  --status-arrived-text: #ffe4b2;
   --status-delivered-bg: #01d155;
   --status-delivered-text: #fff;
   --shadow:
     rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --sans: 'Atkinson Hyperlegible', system-ui, sans-serif;
+  --heading: 'Inter', system-ui, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
   font: 18px/145% var(--sans);
@@ -49,7 +49,7 @@
   color-scheme: dark;
   --text: #cfcfcf;
   --text-h: #dfdfdf;
-  --bg: #252525;
+  --bg: #161616;
   --border: #7d7d7d;
   --code-bg: #000;
   --accent: #c084fc;
@@ -59,9 +59,9 @@
   --shipment-text: #cfcfcf;
   --shipment-heading: #dfdfdf;
   --shipment-muted: #a9bbb1;
-  --shipment-rule: #394840;
+  --shipment-rule: #979897;
   --shipment-column: #b2c1b9;
-  --shipment-row: #202a26;
+  --shipment-row: #2f2f2f;
   --shipment-hover: #3b3b3b;
   --status-neutral-bg: #394840;
   --status-neutral-text: #d4dfd9;
@@ -101,7 +101,11 @@ body {
 }
 
 h1,
-h2 {
+h2,
+h3,
+h4,
+h5,
+h6 {
   font-family: var(--heading);
   font-weight: 500;
   color: var(--text-h);
