@@ -120,7 +120,7 @@ Full columns are in `database/migrations/`.
 1. `RequestID`
 2. a JSON request logger
 3. `Recoverer`
-4. `Timeout(30s)`, which also cancels in-flight queries
+4. `Timeout(30s)`, which also cancels in-flight queries. A document upload gets a fresh 30 s to save the file once it has been received
 
 **Handler pattern:** parse → `Normalize()` → store call → `writeJSON`, or `writeStoreError` on failure. `ShipmentInput.Normalize()` and `PackageInput.Normalize()` are the only validation paths. `decodeJSON` caps the body at 1 MB and rejects unknown fields and trailing data.
 

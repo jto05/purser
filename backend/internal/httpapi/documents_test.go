@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -276,4 +278,33 @@ func TestDocumentsWithoutStorage(t *testing.T) {
 	a.mustStatus(resp, b, http.StatusServiceUnavailable)
 	resp, b = a.do("GET", "/api/documents", "")
 	a.mustStatus(resp, b, http.StatusOK)
+}
+
+// TestSlowUploadIsSaved checks that a file still gets saved when receiving
+// it used up the router's request timeout.
+func TestSlowUploadIsSaved(t *testing.T) {
+	files := newFakeFiles()
+	a := newTestAPIWithFiles(t, files)
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	w, err := mw.CreateFormFile("file", "slow.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(w, pdf1)
+	_ = mw.Close()
+
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	req := httptest.NewRequestWithContext(expired, "POST", "/api/documents", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	NewServer(a.pool, files, slog.New(slog.DiscardHandler)).handleUploadDocument(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status %d, want 201; body %s", rec.Code, rec.Body)
+	}
+	if files.count() != 1 {
+		t.Errorf("stored objects = %d, want 1", files.count())
+	}
 }
