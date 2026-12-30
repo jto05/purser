@@ -43,8 +43,9 @@ type shipmentRequest struct {
 }
 
 // parseListParams turns list/export query parameters into validated
-// store.ListParams. Multi-value filters accept either repeated params
-// (?status=a&status=b) or a comma-separated list (?status=a,b).
+// store.ListParams. Multi-value filters accept repeated params
+// (?status=a&status=b). The enum filters also accept a comma-separated list
+// (?status=a,b); the others don't, since "Long Beach, CA" is one value.
 func parseListParams(q url.Values) (store.ListParams, error) {
 	p := store.ListParams{
 		Sort:    q.Get("sort"),
@@ -65,7 +66,11 @@ func parseListParams(q url.Values) (store.ListParams, error) {
 
 	for _, key := range store.FilterKeys() {
 		for _, raw := range q[key] {
-			for _, v := range strings.Split(raw, ",") {
+			values := []string{raw}
+			if key == "status" || key == "fulfillment_type" {
+				values = strings.Split(raw, ",")
+			}
+			for _, v := range values {
 				if v = strings.TrimSpace(v); v != "" {
 					p.Filters[key] = append(p.Filters[key], v)
 				}
