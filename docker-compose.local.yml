@@ -31,9 +31,10 @@ services:
       - s3data:/data
       - ./deploy/local/s3.json:/etc/seaweedfs/s3.json:ro
     restart: unless-stopped
-    # Published so browsers can follow presigned download URLs.
+    # Published so browsers can follow presigned download URLs. Loopback
+    # only: the credentials are in the repo.
     ports:
-      - "${S3_PORT:-8333}:8333"
+      - "127.0.0.1:${S3_PORT:-8333}:8333"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/status"]
       interval: 2s
