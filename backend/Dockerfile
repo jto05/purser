@@ -1,4 +1,4 @@
-# TransitLog API image. The same image runs locally (docker-compose.local.yml)
+# Perser API image. The same image runs locally (docker-compose.local.yml)
 # and on AWS; only environment variables differ.
 
 FROM golang:1.26.2-alpine AS build

@@ -3,12 +3,12 @@
 # (SSM Parameter Store); locally, docker-compose.local.yml adds stand-ins.
 #
 #   make prod-up     # base + local override, https://localhost
-name: transitlog-prod
+name: perser-prod
 
 services:
   api:
     build: ./backend
-    image: transitlog-api:local
+    image: perser-api:local
     env_file: .env.prod
     restart: unless-stopped
     # The API drains in-flight requests for up to 20s on SIGTERM.
@@ -17,7 +17,7 @@ services:
 
   web:
     build: ./frontend
-    image: transitlog-web:local
+    image: perser-web:local
     env_file: .env.prod
     environment:
       API_UPSTREAM: api:8080

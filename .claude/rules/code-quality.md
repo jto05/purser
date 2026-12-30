@@ -20,5 +20,5 @@
 
 ## File Organization
 
-- Imports: stdlib, external, then `transitlog/backend/...`, blank line between groups (goimports order).
+- Imports: stdlib, external, then `perser/backend/...`, blank line between groups (goimports order).
 - Function order: public API first, then helpers in call order.

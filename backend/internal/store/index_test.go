@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"transitlog/backend/internal/testdb"
+	"perser/backend/internal/testdb"
 )
 
 // TestSearchUsesTrigramIndex guards the contract between searchExpr /

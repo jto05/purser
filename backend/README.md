@@ -1,6 +1,6 @@
-# TransitLog Backend
+# Perser Backend
 
-Go API for the TransitLog shipments tracker. See [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the full system design/rationale — this doc covers just the backend: how to run it, its API surface, and what's built vs. still pending.
+Go API for the Perser shipments tracker. See [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the full system design/rationale — this doc covers just the backend: how to run it, its API surface, and what's built vs. still pending.
 
 ## Stack
 
@@ -26,7 +26,7 @@ internal/testdb                integration-test helper: fresh, migrated schema p
 
 ## Running locally
 
-Requires Go 1.26+ and Docker (for local Postgres). Document upload/download also needs S3: the easiest is the local one from `make prod-up` (repo root), with `S3_BUCKET=transitlog S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey`.
+Requires Go 1.26+ and Docker (for local Postgres). Document upload/download also needs S3: the easiest is the local one from `make prod-up` (repo root), with `S3_BUCKET=perser S3_ENDPOINT=http://localhost:8333 AWS_ACCESS_KEY_ID=localaccesskey AWS_SECRET_ACCESS_KEY=localsecretkey`.
 
 ```bash
 cp .env.example .env          # edit if your local Postgres/S3 differ from the defaults
@@ -35,7 +35,7 @@ set -a && source .env && set +a
 make run                      # go run ./cmd/api — listens on :8080 (expects the schema to already exist)
 ```
 
-Production image: `docker build -t transitlog-api .` (distroless; `api healthcheck` backs the container health check). To run the whole stack like production, see `make prod-up` in ARCHITECTURE.md §6.1.
+Production image: `docker build -t perser-api .` (distroless; `api healthcheck` backs the container health check). To run the whole stack like production, see `make prod-up` in ARCHITECTURE.md §6.1.
 
 Other Makefile targets: `make build` (binary to `bin/api`), `make test` (unit only), `make test-integration` (unit + integration against the local Docker Postgres), `make lint` (gofmt + go vet), `make db-down`.
 

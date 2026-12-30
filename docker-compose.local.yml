@@ -6,14 +6,14 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: transitlog
-      POSTGRES_PASSWORD: transitlog
-      POSTGRES_DB: transitlog
+      POSTGRES_USER: perser
+      POSTGRES_PASSWORD: perser
+      POSTGRES_DB: perser
     restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U transitlog -d transitlog"]
+      test: ["CMD-SHELL", "pg_isready -U perser -d perser"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -43,7 +43,7 @@ services:
 
   s3-init:
     image: chrislusf/seaweedfs:3.80
-    entrypoint: ["sh", "-c", "echo 's3.bucket.create -name transitlog' | weed shell -master=s3:9333"]
+    entrypoint: ["sh", "-c", "echo 's3.bucket.create -name perser' | weed shell -master=s3:9333"]
     depends_on:
       s3:
         condition: service_healthy

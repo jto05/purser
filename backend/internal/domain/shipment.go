@@ -1,4 +1,4 @@
-// Package domain defines TransitLog's core types (Shipment, Package,
+// Package domain defines Perser's core types (Shipment, Package,
 // Attachment, Date) and the validation rules a shipment must satisfy. It has no
 // database or HTTP dependencies, so both layers can share it.
 //
