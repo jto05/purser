@@ -155,8 +155,8 @@ func bodyError(err error) *httpError {
 // handleUploadDocument serves POST /api/documents. The body is
 // multipart/form-data: one PDF in "file", plus optional "shipment_id"
 // fields to link it to containers. A new file is stored and returned with
-// 201. A file that was uploaded before (same SHA-256) isn't stored again:
-// the existing document gets the new links and comes back with 200.
+// 201. A file that was uploaded before (same SHA-256) gets no second
+// document: the existing one gets the new links and comes back with 200.
 func (s *Server) handleUploadDocument(w http.ResponseWriter, r *http.Request) {
 	if !s.requireFiles(w) {
 		return
@@ -173,9 +173,14 @@ func (s *Server) handleUploadDocument(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256(up.data)
 	sum := hex.EncodeToString(digest[:])
 
-	// Known file: skip the S3 upload entirely.
+	// Known file: write the same bytes to the same key again, so
+	// re-uploading repairs a document whose stored file went missing.
 	existing, err := s.documents.GetBySHA256(ctx, sum)
 	if err == nil {
+		if err := s.files.Upload(ctx, existing.S3Key, pdfContentType, bytes.NewReader(up.data)); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 		if err := s.documents.Link(ctx, existing.ID, up.shipmentIDs); err != nil {
 			s.writeStoreError(w, r, err)
 			return
@@ -208,20 +213,38 @@ func (s *Server) handleUploadDocument(w http.ResponseWriter, r *http.Request) {
 		ContentType:      pdfContentType,
 		SizeBytes:        int64(len(up.data)),
 	}, up.shipmentIDs)
-	if err != nil || !created {
-		// The row wasn't written (error), or the same file was uploaded
-		// concurrently and that document won: our object is unused.
-		s.deleteObject(r, key)
-	}
 	if err != nil {
+		s.deleteObjectIfUnsaved(r, id, key)
 		s.writeStoreError(w, r, err)
 		return
 	}
 	status := http.StatusCreated
 	if !created {
+		// The same file was uploaded concurrently and that document won:
+		// our object is unused.
+		s.deleteObject(r, key)
 		status = http.StatusOK
 	}
 	writeJSON(w, status, doc)
+}
+
+// deleteObjectIfUnsaved removes the file stored for document id after saving
+// its row failed, but only once the row is confirmed absent. A failed commit
+// may still have reached Postgres, and deleting then would leave a document
+// without its file; an unreferenced object is the harmless outcome.
+func (s *Server) deleteObjectIfUnsaved(r *http.Request, id uuid.UUID, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	_, err := s.documents.Get(ctx, id)
+	if errors.Is(err, store.ErrDocumentNotFound) {
+		s.deleteObject(r, key)
+		return
+	}
+	s.log.WarnContext(ctx, "kept stored file: its document may have been saved",
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+		slog.String("key", key),
+		slog.Any("error", err),
+	)
 }
 
 // deleteObject removes a stored file whose row is gone or was never
