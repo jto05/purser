@@ -14,12 +14,12 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: transitlog
-          POSTGRES_PASSWORD: transitlog
-          POSTGRES_DB: transitlog
+          POSTGRES_USER: perser
+          POSTGRES_PASSWORD: perser
+          POSTGRES_DB: perser
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U transitlog -d transitlog"
+          --health-cmd "pg_isready -U perser -d perser"
           --health-interval 2s --health-timeout 3s --health-retries 20
     defaults:
       run:
@@ -34,5 +34,5 @@ jobs:
         run: make lint
       - name: Unit + integration tests
         env:
-          TEST_DATABASE_URL: postgres://transitlog:transitlog@localhost:5432/transitlog?sslmode=disable
+          TEST_DATABASE_URL: postgres://perser:perser@localhost:5432/perser?sslmode=disable
         run: go test -count=1 ./...

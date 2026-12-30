@@ -1,6 +1,6 @@
-# Transitlog Frontend
+# Perser Frontend
 
-This is the Vite + React frontend for the Transitlog app.
+This is the Vite + React frontend for the Perser app.
 
 ## Prerequisites
 

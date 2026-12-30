@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transitlog/backend/internal/store"
-	"transitlog/backend/internal/testdb"
+	"perser/backend/internal/store"
+	"perser/backend/internal/testdb"
 )
 
 // testAPI is a running test server plus helpers for sending it requests.

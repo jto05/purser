@@ -11,8 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
-	"transitlog/backend/internal/domain"
-	"transitlog/backend/internal/store"
+	"perser/backend/internal/domain"
+	"perser/backend/internal/store"
 )
 
 // maxJSONBody caps request bodies for JSON endpoints. A shipment is a few

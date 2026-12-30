@@ -1,4 +1,4 @@
-# TransitLog
+# Perser
 
 Plywood import tracking: shipments (containers) → packs, filled from BoL / packing-list PDFs.
 Architecture, glossary, data model and decisions: docs/ARCHITECTURE.md.

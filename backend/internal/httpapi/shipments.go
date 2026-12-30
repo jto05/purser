@@ -17,8 +17,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"transitlog/backend/internal/domain"
-	"transitlog/backend/internal/store"
+	"perser/backend/internal/domain"
+	"perser/backend/internal/store"
 )
 
 // Page size used when page_size is omitted, and the largest a client may
