@@ -5,7 +5,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"transitlog/backend/internal/domain"
@@ -25,11 +27,24 @@ var (
 	// ErrStale means the row changed since the client read it (optimistic
 	// concurrency check on updated_at failed).
 	ErrStale = errors.New("shipment was modified by someone else; reload and retry")
+	// ErrStalePackage is ErrStale for a pack.
+	ErrStalePackage = errors.New("package was modified by someone else; reload and retry")
 	// ErrDocumentNotFound means no document matched the given id.
 	ErrDocumentNotFound = errors.New("document not found")
 	// ErrLinkNotFound means the document isn't linked to that shipment.
 	ErrLinkNotFound = errors.New("document is not linked to this shipment")
 )
+
+// PacksSoldError means some packs already carry a different customer PO, so
+// assigning a new one would silently take them from that customer.
+type PacksSoldError struct {
+	PackageIDs []uuid.UUID
+}
+
+// Error says how many packs conflict and how to reassign them on purpose.
+func (e *PacksSoldError) Error() string {
+	return fmt.Sprintf("%d of these packs already have a different customer PO; clear it first to reassign them", len(e.PackageIDs))
+}
 
 // Postgres SQLSTATE codes we translate into domain errors.
 const (

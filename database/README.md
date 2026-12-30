@@ -33,7 +33,7 @@ These are the parts the API depends on most tightly — change with care:
 - `documents.sha256` being unique — upload deduplication relies on `ON CONFLICT (sha256)`
 - `bol_number` is deliberately **not** unique (one BoL covers several containers)
 - `idx_shipments_search` and `idx_packages_search` — the free-text search expressions (mirrored verbatim as `searchExpr` / `packageSearchExpr` in `backend/internal/store/list.go`; `TestSearchUsesTrigramIndex` fails if they drift)
-- `shipments_set_updated_at` / `packages_set_updated_at` triggers — the backend relies on them to maintain `updated_at` (shipment ETags depend on it)
+- `shipments_set_updated_at` / `packages_set_updated_at` triggers — the backend relies on them to maintain `updated_at` (shipment and pack ETags depend on it)
 - `order_date`/`eta` being `date` (not `timestamptz`)
 
 ## Commands

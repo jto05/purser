@@ -77,7 +77,7 @@ All request/response bodies are JSON. Dates are plain `"YYYY-MM-DD"` strings (no
 
 Request bodies are capped at 1 MB, and unknown fields are rejected with `400` so a typo like `bol_numbr` doesn't get silently dropped. The read-only `id`/`created_at`/`updated_at` fields are accepted and ignored, so you can PUT back an object you just fetched.
 
-**Error codes:** `400` validation/bad params · `404` no such shipment, pack or document · `409` duplicate `container_number`, or a `pack_number` already used in that container · `412` stale `If-Match` · `500` anything else (details are logged server-side, never returned).
+**Error codes:** `400` validation/bad params · `404` no such shipment, pack or document · `409` duplicate `container_number`, or a `pack_number` already used in that container, or packs already sold under a different PO · `412` stale `If-Match` · `428` missing `If-Match` on a pack `PUT` · `500` anything else (details are logged server-side, never returned).
 
 ### Shipments
 
@@ -121,10 +121,10 @@ Response:
 |---|---|---|
 | `GET` | `/api/shipments/{id}/packages` | Every pack in the container (404 if the container doesn't exist) |
 | `POST` | `/api/shipments/{id}/packages` | Create packs. Body is a pack plus optional `count` (default 1, max 1000) to create that many identical packs; `pack_number` only allowed when `count` is 1. Returns 201 with the created packs |
-| `GET` | `/api/packages/{id}` | One pack |
-| `PUT` | `/api/packages/{id}` | Full replace. Optional `shipment_id` moves the pack to another container. Read-only `id`/`purchased`/timestamps are accepted and ignored |
+| `GET` | `/api/packages/{id}` | One pack. Returns an `ETag` header |
+| `PUT` | `/api/packages/{id}` | Full replace. **Requires** `If-Match: <ETag>` (`428` without it, `412` if the pack changed first), so an old copy can't erase a sale. Optional `shipment_id` moves the pack to another container. Read-only `id`/`purchased`/timestamps are accepted and ignored |
 | `DELETE` | `/api/packages/{id}` | 204, or 404 |
-| `POST` | `/api/packages/assign-po` | `{"package_ids": [...], "customer_po_number": "PO-123" \| null}` — sell (or, with `null`, un-sell) the listed packs in one transaction. The PO key is required. All-or-nothing: any unknown id → 404 and nothing changes. Returns `{"updated": n}` |
+| `POST` | `/api/packages/assign-po` | `{"package_ids": [...], "customer_po_number": "PO-123" \| null}` — sell (or, with `null`, un-sell) the listed packs in one transaction. The PO key is required. All-or-nothing: any unknown id → 404, and any pack already sold under a different PO → 409 with those ids in `package_ids`; nothing changes. To reassign on purpose, clear with `null` first. Returns `{"updated": n}` |
 
 Pack fields: `pack_number`, `product`, `grade` (verbatim, e.g. `II/II (BB/BB)`), `surface`, `width_mm`, `length_mm`, `thickness_mm`, `quantity` (sheets, required, > 0), `volume_m3`, `weight_kg`, `customer_po_number`, plus read-only `id`, `shipment_id`, `purchased`, `created_at`, `updated_at`. Measurements must be > 0 when set.
 
@@ -199,7 +199,7 @@ Migration 0003 changed the API. `frontend/src/App.tsx` needs these updates:
 - **Packs** have their own endpoints ([Packs](#packs)). Product, grade, size and customer PO live there. Sell packs with `POST /api/packages/assign-po`.
 - **Filter one BoL** with `?bol_number=`, and update its status/ETA with `PATCH /api/shipments?bol_number=`.
 - **Documents** (new): upload PDFs and show them on a container ([Documents](#documents)). Open one with a link to `/api/documents/{id}/download`.
-- Unchanged gaps from before: read the list envelope's `items`, treat `price` as a string, sort/page on the server, send `If-Match`.
+- Unchanged gaps from before: read the list envelope's `items`, treat `price` as a string, sort/page on the server, send `If-Match` (required on a pack `PUT`).
 
 ## Testing
 

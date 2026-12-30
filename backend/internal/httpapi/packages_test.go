@@ -90,11 +90,16 @@ func TestPackages(t *testing.T) {
 
 	// PUT the fetched pack back with a PO: it becomes purchased.
 	packID := grouped[0]["id"].(string)
-	pack := a.getJSON("/api/packages/" + packID)
+	resp, b = a.do("GET", "/api/packages/"+packID, "")
+	a.mustStatus(resp, b, http.StatusOK)
+	firstTag := resp.Header.Get("ETag")
+	var pack map[string]any
+	_ = json.Unmarshal(b, &pack)
 	pack["customer_po_number"] = "  PO-1001 "
 	body, _ := json.Marshal(pack)
-	resp, b = a.do("PUT", "/api/packages/"+packID, string(body))
+	resp, b = a.do("PUT", "/api/packages/"+packID, string(body), "If-Match", firstTag)
 	a.mustStatus(resp, b, http.StatusOK)
+	soldTag := resp.Header.Get("ETag")
 	var updated map[string]any
 	_ = json.Unmarshal(b, &updated)
 	if updated["customer_po_number"] != "PO-1001" || updated["purchased"] != true {
@@ -103,6 +108,19 @@ func TestPackages(t *testing.T) {
 	if got := a.getJSON("/api/shipments/" + box)["purchased_count"]; got != float64(1) {
 		t.Errorf("purchased_count = %v, want 1", got)
 	}
+
+	// A PUT without If-Match, or from a copy read before the sale, can't
+	// erase the PO.
+	resp, b = a.do("PUT", "/api/packages/"+packID, `{"quantity":33}`)
+	a.mustStatus(resp, b, http.StatusPreconditionRequired)
+	resp, b = a.do("PUT", "/api/packages/"+packID, `{"quantity":33}`, "If-Match", firstTag)
+	a.mustStatus(resp, b, http.StatusPreconditionFailed)
+	if got := a.getJSON("/api/packages/" + packID)["customer_po_number"]; got != "PO-1001" {
+		t.Errorf("stale PUT changed the PO to %v", got)
+	}
+	resp, b = a.do("PUT", "/api/packages/00000000-0000-0000-0000-000000000000",
+		`{"shipment_id":"`+box+`","quantity":33}`, "If-Match", soldTag)
+	a.mustStatus(resp, b, http.StatusNotFound)
 
 	// Search finds the container by a pack's PO and by a pack number.
 	for _, q := range []string{"q=po-1001", "q=P-0001"} {
@@ -113,13 +131,14 @@ func TestPackages(t *testing.T) {
 
 	// Move the pack to another container.
 	resp, b = a.do("PUT", "/api/packages/"+packID,
-		`{"shipment_id":"`+other+`","quantity":33,"customer_po_number":"PO-1001"}`)
+		`{"shipment_id":"`+other+`","quantity":33,"customer_po_number":"PO-1001"}`, "If-Match", soldTag)
 	a.mustStatus(resp, b, http.StatusOK)
+	movedTag := resp.Header.Get("ETag")
 	if got := a.getJSON("/api/shipments/" + other)["purchased_count"]; got != float64(1) {
 		t.Errorf("moved pack not counted in target container: %v", got)
 	}
 	resp, b = a.do("PUT", "/api/packages/"+packID,
-		`{"shipment_id":"00000000-0000-0000-0000-000000000000","quantity":33}`)
+		`{"shipment_id":"00000000-0000-0000-0000-000000000000","quantity":33}`, "If-Match", movedTag)
 	a.mustStatus(resp, b, http.StatusNotFound)
 
 	// Delete one pack, then the container: its packs go with it.
@@ -137,7 +156,8 @@ func TestPackages(t *testing.T) {
 }
 
 // TestAssignPO sells 10 of a container's 40 packs, then checks the counts,
-// the all-or-nothing rule for unknown ids, un-assigning with null, and the
+// the all-or-nothing rule for unknown ids and packs sold to someone else
+// (including two sales racing for the same packs), un-assigning with null, and the
 // request validation.
 func TestAssignPO(t *testing.T) {
 	a := newTestAPI(t)
@@ -178,6 +198,50 @@ func TestAssignPO(t *testing.T) {
 	}
 	if got := a.getJSON("/api/shipments/" + box)["purchased_count"]; got != float64(10) {
 		t.Errorf("partial update leaked through: purchased_count %v", got)
+	}
+
+	// One pack already sold under another PO: 409 names it, nothing changes.
+	soldID, freeID := packs[0]["id"].(string), packs[10]["id"].(string)
+	mixed := `["` + freeID + `","` + soldID + `"]`
+	resp, out = assign(`{"package_ids":` + mixed + `,"customer_po_number":"PO-9"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("already sold: status %d, want 409", resp.StatusCode)
+	}
+	if got, _ := out["package_ids"].([]any); len(got) != 1 || got[0] != soldID {
+		t.Errorf("conflicting packs = %v, want [%s]", out["package_ids"], soldID)
+	}
+	if got := a.getJSON("/api/packages/" + soldID)["customer_po_number"]; got != "PO-2001" {
+		t.Errorf("sold pack's PO became %v", got)
+	}
+	if got := a.getJSON("/api/packages/" + freeID)["customer_po_number"]; got != nil {
+		t.Errorf("free pack was sold by a refused request: %v", got)
+	}
+
+	// Repeating the same PO is fine.
+	if resp, _ = assign(`{"package_ids":` + sold + `,"customer_po_number":"PO-2001"}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("same PO again: status %d, want 200", resp.StatusCode)
+	}
+
+	// Two sales race for the same free packs: exactly one wins.
+	raceIDs := `["` + packs[20]["id"].(string) + `","` + packs[21]["id"].(string) + `"]`
+	statuses := make(chan int, 2)
+	for _, po := range []string{"PO-A", "PO-B"} {
+		go func() {
+			resp, err := http.Post(a.srv.URL+"/api/packages/assign-po", "application/json",
+				strings.NewReader(`{"package_ids":`+raceIDs+`,"customer_po_number":"`+po+`"}`))
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	if x, y := <-statuses, <-statuses; min(x, y) != http.StatusOK || max(x, y) != http.StatusConflict {
+		t.Errorf("racing sales: statuses %d and %d, want 200 and 409", x, y)
+	}
+	if resp, _ = assign(`{"package_ids":` + raceIDs + `,"customer_po_number":null}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("clear raced packs: status %d", resp.StatusCode)
 	}
 
 	// null un-assigns.

@@ -132,15 +132,15 @@ Full columns are in `database/migrations/`.
 |---|---|
 | `domain.ValidationError` (incl. CHECK/NOT NULL via `translate`) | 400 |
 | `store.ErrNotFound`, `store.ErrPackageNotFound`, `store.ErrDocumentNotFound`, `store.ErrLinkNotFound` (incl. a pack or link pointing at a missing row, FK `23503`) | 404 |
-| `store.ErrDuplicateContainer`, `store.ErrDuplicatePack` | 409 |
-| `store.ErrStale` (stale `If-Match`) | 412 |
+| `store.ErrDuplicateContainer`, `store.ErrDuplicatePack`, `store.PacksSoldError` (also lists `package_ids`) | 409 |
+| `store.ErrStale`, `store.ErrStalePackage` (stale `If-Match`) | 412 |
 | anything else | 500, logged with the request ID; the client sees a generic message |
 
 **SQL safety.** Values only ever go in as `$n` parameters. Sort and filter columns come from the allowlists in `store/list.go`, so an unknown key is a 400. `escapeLike` makes `%` and `_` match literally. Ordering is `<col> <dir> NULLS LAST, id` so pages stay stable.
 
 **Search index contract.** Search matches container fields, or any pack's number or PO, through a `UNION` so each side can use its own trigram index. `store.searchExpr` / `packageSearchExpr` must be textually identical to the `idx_shipments_search` / `idx_packages_search` expressions, or Postgres won't use them. `TestSearchUsesTrigramIndex` enforces both. Changing the searchable fields therefore needs a migration *and* a code change.
 
-**Optimistic concurrency.** The ETag is `updated_at` in Unix microseconds. PUT and PATCH honor `If-Match`, and PATCH also guards its own read-modify-write. This relies on the `updated_at` trigger.
+**Optimistic concurrency.** The ETag is `updated_at` in Unix microseconds. Shipment PUT and PATCH honor `If-Match`, and PATCH also guards its own read-modify-write. Pack PUT requires `If-Match` (428 without it), and `assign-po` locks the packs and refuses any already sold under a different PO, so a sale is never silently overwritten. This relies on the `updated_at` trigger.
 
 **Documents.** Uploads are proxied through the API, which checks the `%PDF-` signature and the 20 MB cap; downloads are a 302 to a 5-minute presigned S3 URL. The order keeps rows and objects consistent: upload stores the object before the row (and deletes it if the row isn't written), delete removes the row before the object. A failure in between leaves only an unreferenced object. `httpapi.FileStore` is the storage interface, faked in tests. Without `S3_BUCKET`, upload, download and delete answer 503.
 
