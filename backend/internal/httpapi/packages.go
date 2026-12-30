@@ -11,7 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"perser/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // maxPackCount caps how many identical packs one request may create. A

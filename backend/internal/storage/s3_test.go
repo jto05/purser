@@ -29,7 +29,7 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Skip("TEST_S3_ENDPOINT not set; skipping S3 integration test")
 	}
 	ctx := context.Background()
-	bucket := "perser-test"
+	bucket := "purser-test"
 
 	st, err := NewStore(ctx, Options{Region: "us-east-1", Bucket: bucket, Endpoint: endpoint})
 	if err != nil {

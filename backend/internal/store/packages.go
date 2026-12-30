@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"perser/backend/internal/domain"
+	"purser/backend/internal/domain"
 )
 
 // querier is what both *pgxpool.Pool and pgx.Tx provide, so the same insert

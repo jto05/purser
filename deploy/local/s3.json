@@ -1,7 +1,7 @@
 {
   "identities": [
     {
-      "name": "perser",
+      "name": "purser",
       "credentials": [{ "accessKey": "localaccesskey", "secretKey": "localsecretkey" }],
       "actions": ["Admin", "Read", "Write", "List", "Tagging"]
     }
