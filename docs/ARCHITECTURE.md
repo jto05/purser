@@ -144,7 +144,7 @@ Full columns are in `database/migrations/`.
 
 **Documents.** Uploads are proxied through the API, which checks the `%PDF-` signature and the 20 MB cap; downloads are a 302 to a 5-minute presigned S3 URL. The order keeps rows and objects consistent: upload stores the object before the row (and deletes it if the row isn't written), delete removes the row before the object. A failure in between leaves only an unreferenced object. `httpapi.FileStore` is the storage interface, faked in tests. Without `S3_BUCKET`, upload, download and delete answer 503.
 
-**CSV export** (`/api/shipments/export.csv`) takes the list filters, ignores paging, and streams rows through `store.Each`.
+**CSV export** (`/api/shipments/export.csv`) takes the list filters, ignores paging, and reads rows through `store.Each`. The file is built in memory before anything is sent, so a failure is a 500, never a truncated download. Text cells that a spreadsheet would run as a formula get a leading `'`.
 
 **Shutdown:** on SIGTERM the server drains in-flight requests for 20 s.
 

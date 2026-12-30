@@ -4,9 +4,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/csv"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"transitlog/backend/internal/domain"
@@ -20,9 +22,10 @@ var exportHeader = []string{
 	"gross_weight_kg", "cbm", "package_count", "purchased_count", "created_at", "updated_at",
 }
 
-// handleExportShipments streams the current filtered/sorted view as CSV. It
+// handleExportShipments serves the current filtered/sorted view as CSV. It
 // accepts the same query params as the list endpoint; pagination is ignored
-// so the export always contains every matching row.
+// so the export always contains every matching row. The file is built in
+// memory first, so a failure is a 500 and never a truncated download.
 func (s *Server) handleExportShipments(w http.ResponseWriter, r *http.Request) {
 	p, err := parseListParams(r.URL.Query())
 	if err != nil {
@@ -30,24 +33,29 @@ func (s *Server) handleExportShipments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition",
-		`attachment; filename="shipments-`+time.Now().UTC().Format("2006-01-02")+`.csv"`)
-
-	cw := csv.NewWriter(w)
-	_ = cw.Write(exportHeader)
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write(exportHeader); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	err = s.shipments.Each(r.Context(), p, func(sh domain.Shipment) error {
 		return cw.Write(csvRow(sh))
 	})
-	cw.Flush()
-	if err == nil {
-		err = cw.Error()
-	}
 	if err != nil {
-		// Headers (and possibly rows) are already sent, so a JSON error body
-		// is no longer possible — log it; the client sees a truncated file.
-		s.log.ErrorContext(r.Context(), "csv export failed", "error", err)
+		s.serverError(w, r, err)
+		return
 	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition",
+		`attachment; filename="shipments-`+time.Now().UTC().Format("2006-01-02")+`.csv"`)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // csvRow formats one shipment as a CSV record in exportHeader order.
@@ -58,9 +66,10 @@ func csvRow(sh domain.Shipment) []string {
 		price = sh.Price.Decimal.StringFixed(2)
 	}
 	return []string{
-		sh.ContainerNumber, sh.BolNumber, sh.Mill, price, sh.PriceCurrency, sh.Destination,
+		textCell(sh.ContainerNumber), textCell(sh.BolNumber), textCell(sh.Mill), price,
+		textCell(sh.PriceCurrency), textCell(sh.Destination),
 		dateCell(sh.OrderDate), dateCell(sh.ETA), string(sh.Status),
-		string(sh.FulfillmentType), strCell(sh.WarehouseName), sh.Notes,
+		string(sh.FulfillmentType), strCell(sh.WarehouseName), textCell(sh.Notes),
 		floatCell(sh.GrossWeightKg), floatCell(sh.CBM),
 		strconv.FormatInt(sh.PackageCount, 10), strconv.FormatInt(sh.PurchasedCount, 10),
 		sh.CreatedAt.UTC().Format(time.RFC3339), sh.UpdatedAt.UTC().Format(time.RFC3339),
@@ -75,12 +84,21 @@ func dateCell(d domain.Date) string {
 	return d.Time.Format("2006-01-02")
 }
 
-// strCell returns *s, or "" when s is nil.
+// textCell returns s, prefixed with ' when Excel or Sheets would otherwise
+// run it as a formula when the export is opened.
+func textCell(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
+// strCell is textCell for an optional value, or "" when s is nil.
 func strCell(s *string) string {
 	if s == nil {
 		return ""
 	}
-	return *s
+	return textCell(*s)
 }
 
 // floatCell formats *f with the fewest digits that round-trip exactly, or
